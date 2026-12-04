@@ -8,9 +8,9 @@ import javax.swing.*;
 /** Modal, staged command editing: Cancel never writes profile data. */
 final class CommandEditor {
     private CommandEditor() {}
-    record View(JPanel panel, java.util.function.Supplier<Properties> commit, MacroEditorPanel macro) {}
-    static Properties show(Component owner, Properties original) {
-        View view = build(original);
+    record View(JPanel panel, java.util.function.Supplier<Properties> commit, MacroEditorPanel macro, KeypressCapture capture) {}
+    static Properties show(Component owner, Properties original, boolean quickAssignment) {
+        View view = build(original, quickAssignment);
         JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(owner), "Edit command", Dialog.ModalityType.APPLICATION_MODAL);
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         Properties[] result = new Properties[1];
@@ -26,63 +26,43 @@ final class CommandEditor {
             catch (IllegalArgumentException error) { JOptionPane.showMessageDialog(dialog, error.getMessage(), "Command error", JOptionPane.ERROR_MESSAGE); }
         });
         dialog.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowOpened(java.awt.event.WindowEvent event) {
+                if (quickAssignment) SwingUtilities.invokeLater(() -> beginQuickAssignment(view, () -> save.doClick()));
+            }
             @Override public void windowClosed(java.awt.event.WindowEvent event) {
                 if (view.macro().isRecording()) view.macro().startStopRecording();
             }
         });
         content.registerKeyboardAction(event -> dialog.dispose(), KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW);
         dialog.setContentPane(content); dialog.getRootPane().setDefaultButton(save);
-        dialog.setMinimumSize(new Dimension(600, 500)); dialog.setResizable(true); dialog.pack();
+        dialog.setMinimumSize(new Dimension(600, 260)); dialog.setResizable(true);
+        view.panel().addPropertyChangeListener("commandType", event -> dialog.pack()); dialog.pack();
         dialog.setLocationRelativeTo(owner); dialog.setVisible(true);
         return result[0];
     }
-    /** Focus stays here while capturing, so Tab, Enter, Space and Escape are keys too. */
-    static final class KeyCaptureButton extends JButton {
-        private final JComboBox<JavaToLinuxKeymapping.KeyMapping> keys;
-        private boolean capturing;
-        private int pressed = KeyEvent.VK_UNDEFINED;
-        KeyCaptureButton(JComboBox<JavaToLinuxKeymapping.KeyMapping> keys) {
-            super("Press a key…");
-            this.keys = keys;
-            setToolTipText("Click, then press one keyboard key. Click again or move focus to cancel.");
-            addActionListener(e -> {
-                if (capturing) stop();
-                else { capturing = true; pressed = KeyEvent.VK_UNDEFINED; setFocusTraversalKeysEnabled(false); setText("Press a key now…"); requestFocusInWindow(); }
-            });
-            addFocusListener(new FocusAdapter() {
-                @Override public void focusLost(FocusEvent e) { stop(); }
-            });
-        }
-        boolean isCapturing() { return capturing; }
-        private void stop() {
-            capturing = false; pressed = KeyEvent.VK_UNDEFINED;
-            setFocusTraversalKeysEnabled(true); setText("Press a key…");
-        }
-        @Override protected void processKeyEvent(KeyEvent event) {
-            if (!capturing) { super.processKeyEvent(event); return; }
-            event.consume();
-            if (event.getID() == KeyEvent.KEY_PRESSED && pressed == KeyEvent.VK_UNDEFINED) {
-                var mapping = JavaToLinuxKeymapping.mappings().stream()
-                        .filter(k -> k.javaCode() == event.getKeyCode() && k.javaLocation() == event.getKeyLocation())
-                        .findFirst().orElseGet(() -> JavaToLinuxKeymapping.C_CODE_TO_DATA.get(JavaToLinuxKeymapping.keyEventToCCode(event)));
-                if (mapping == null) { setText("Unknown key — try another…"); return; }
-                keys.setSelectedItem(mapping); pressed = event.getKeyCode();
-                setText("Selected: " + mapping.name() + " — release key");
-            } else if (event.getID() == KeyEvent.KEY_RELEASED && event.getKeyCode() == pressed) stop();
-        }
+    static void beginQuickAssignment(View view, Runnable apply) {
+        view.capture().onCaptured = apply; view.capture().start();
     }
-    static View build(Properties original) {
+    static View build(Properties original) { return build(original, false); }
+    static View build(Properties original, boolean quickAssignment) {
         Properties draft = new Properties(); draft.putAll(original);
         JTextField name = new JTextField(draft.getProperty("name", "New command"), 28);
-        JComboBox<String> type = new JComboBox<>(new String[]{"Keyboard / mouse / media", "Key combination", "Macro", "Switch layout", "Joystick"});
+        JComboBox<String> type = new JComboBox<>(new String[]{"Keypress", "Mouse", "Special Key", "Macro", "Switch layout", "Joystick"});
         if (draft.containsKey("unsupported")) type.addItem("Unsupported Windows command");
-        String action = draft.getProperty("action", "p,k.1");
-        int initial = draft.containsKey("unsupported") ? 5 : action.startsWith("c,") ? 1 : action.equals("s") ? 2 : action.startsWith("b,") ? 3 : action.equals("joystick") ? 4 : 0;
+        String action = draft.getProperty("action", "");
+        int code = -1;
+        if (action.startsWith("p,k.")) try { code = Integer.parseInt(action.substring(4)); } catch (NumberFormatException ignored) {}
+        int initial = quickAssignment ? 0 : draft.containsKey("unsupported") ? 6 : action.equals("s") ? 3
+            : action.startsWith("b,") ? 4 : action.equals("joystick") ? 5 : code >= 272 && code <= 279 ? 1
+            : code > 0 && (code >= 183 && code <= 194 || code == 99 || code >= 102 && code <= 119
+                || JavaToLinuxKeymapping.C_CODE_TO_DATA.get(code) == null
+                || JavaToLinuxKeymapping.C_CODE_TO_DATA.get(code).javaCode() < 0) ? 2 : 0;
         type.setSelectedIndex(initial);
-        JComboBox<JavaToLinuxKeymapping.KeyMapping> key = new JComboBox<>(JavaToLinuxKeymapping.mappings().toArray(JavaToLinuxKeymapping.KeyMapping[]::new));
-        key.setMaximumRowCount(18);
-        if (action.startsWith("p,k.")) try { key.setSelectedItem(JavaToLinuxKeymapping.C_CODE_TO_DATA.get(Integer.parseInt(action.substring(4)))); } catch (IllegalArgumentException ignored) {}
-        ChordEditorPanel chord = new ChordEditorPanel(action);
+        KeypressCapture capture = new KeypressCapture(action);
+        JComboBox<JavaToLinuxKeymapping.KeyMapping> mouse = new JComboBox<>(JavaToLinuxKeymapping.mappings().stream()
+                .filter(k -> k.linuxCode() >= 272 && k.linuxCode() <= 279).toArray(JavaToLinuxKeymapping.KeyMapping[]::new));
+        if (code >= 272 && code <= 279) mouse.setSelectedItem(JavaToLinuxKeymapping.C_CODE_TO_DATA.get(code));
+        SpecialKeyPanel special = new SpecialKeyPanel(action);
         JComboBox<String> bank = new JComboBox<>(new String[]{"M1", "M2", "M3"});
         if (action.startsWith("b,")) bank.setSelectedIndex(Integer.parseInt(action.substring(2)));
         MacroEditorPanel macro = new MacroEditorPanel(); macro.editDraft(draft);
@@ -99,47 +79,59 @@ final class CommandEditor {
         playback.addActionListener(e -> { count.setEnabled(playback.getSelectedIndex() == 3); delay.setEnabled(playback.getSelectedIndex() != 0); });
         count.setEnabled(playback.getSelectedIndex() == 3); delay.setEnabled(playback.getSelectedIndex() != 0);
         JPanel cards = new JPanel(new CardLayout(8, 8));
-        KeyCaptureButton capture = new KeyCaptureButton(key);
-        JPanel keyControls = new JPanel(new BorderLayout(8, 8));
-        keyControls.add(key, BorderLayout.NORTH); keyControls.add(capture, BorderLayout.CENTER);
-        keyControls.add(new JLabel("Capture one key; use Key combination for shortcuts."), BorderLayout.SOUTH);
+        JPanel keyControls = new JPanel(new BorderLayout(8, 12));
+        capture.setPreferredSize(new Dimension(400, 90)); keyControls.add(capture, BorderLayout.CENTER);
+        keyControls.add(new JLabel(quickAssignment ? "Release all keys to assign. Cancel leaves the button unchanged."
+                : "Capture a key or combo, then Save command to apply."), BorderLayout.SOUTH);
         JPanel keyCard = new JPanel(new BorderLayout()); keyCard.add(keyControls, BorderLayout.NORTH);
-        cards.add(keyCard, "0"); cards.add(chord, "1"); cards.add(macroCard, "2");
-        JPanel bankCard = new JPanel(new BorderLayout()); bankCard.add(bank, BorderLayout.NORTH); cards.add(bankCard, "3");
-        cards.add(new JLabel("Assign to the joystick directions or press button."), "4");
+        cards.add(keyCard, "0");
+        JPanel mouseCard = new JPanel(new BorderLayout(8, 8)); mouseCard.add(new JLabel("Mouse button"), BorderLayout.NORTH);
+        mouseCard.add(mouse, BorderLayout.CENTER);
+        JPanel mouseWrapper = new JPanel(new BorderLayout()); mouseWrapper.add(mouseCard, BorderLayout.NORTH);
+        cards.add(mouseWrapper, "1"); cards.add(special, "2"); cards.add(macroCard, "3");
+        JPanel bankCard = new JPanel(new BorderLayout()); bankCard.add(bank, BorderLayout.NORTH); cards.add(bankCard, "4");
+        cards.add(new JLabel("Assign to the joystick directions or press button."), "5");
         JTextArea unsupported = new JTextArea("This Windows command is preserved but cannot run on this device. Choose another command type to replace its behavior.");
-        unsupported.setEditable(false); unsupported.setLineWrap(true); unsupported.setWrapStyleWord(true); cards.add(unsupported, "5");
-        type.addActionListener(e -> ((CardLayout)cards.getLayout()).show(cards, "" + type.getSelectedIndex()));
-        ((CardLayout)cards.getLayout()).show(cards, "" + initial);
+        unsupported.setEditable(false); unsupported.setLineWrap(true); unsupported.setWrapStyleWord(true); cards.add(unsupported, "6");
         JPanel metadata = new JPanel(new GridLayout(0, 2, 8, 8));
         metadata.add(new JLabel("Command name")); metadata.add(name); metadata.add(new JLabel("Command type")); metadata.add(type);
         JPanel panel = new JPanel(new BorderLayout(12, 12)); panel.add(metadata, BorderLayout.NORTH); panel.add(cards, BorderLayout.CENTER);
-        panel.setPreferredSize(new Dimension(650, 610));
+        Runnable showType = () -> {
+            capture.cancel();
+            ((CardLayout)cards.getLayout()).show(cards, "" + type.getSelectedIndex());
+            cards.setPreferredSize(new Dimension(type.getSelectedIndex() == 3 ? 650 : 560,
+                    switch (type.getSelectedIndex()) { case 0 -> 140; case 2 -> 160; case 3 -> 480; default -> 80; }));
+            panel.revalidate(); panel.firePropertyChange("commandType", -1, type.getSelectedIndex());
+        };
+        type.addActionListener(e -> showType.run()); showType.run();
         if (draft.containsKey("unsupported")) {
             JTextArea warning = new JTextArea("Windows command preserved: " + draft.getProperty("unsupported") + ". Choose a supported type to replace its behavior.");
             warning.setEditable(false); warning.setLineWrap(true); warning.setWrapStyleWord(true); panel.add(warning, BorderLayout.SOUTH);
         }
         return new View(panel, () -> {
-                if (capture.capturing) throw new IllegalArgumentException("Release the captured key or cancel key capture before saving.");
                 if (macro.isRecording()) throw new IllegalArgumentException("Stop recording before saving the command.");
                 try { delay.commitEdit(); count.commitEdit(); }
                 catch (java.text.ParseException error) { throw new IllegalArgumentException("Enter valid numeric playback settings."); }
-                if (name.getText().isBlank()) throw new IllegalArgumentException("Enter a command name.");
+
                 switch (type.getSelectedIndex()) {
-                    case 0 -> draft.setProperty("action", "p,k." + ((JavaToLinuxKeymapping.KeyMapping)key.getSelectedItem()).linuxCode());
-                    case 1 -> draft.setProperty("action", chord.action());
-                    case 2 -> {
+                    case 0 -> draft.setProperty("action", capture.action());
+                    case 1 -> draft.setProperty("action", "p,k." + ((JavaToLinuxKeymapping.KeyMapping)mouse.getSelectedItem()).linuxCode());
+                    case 2 -> draft.setProperty("action", special.action());
+                    case 3 -> {
                         macro.commitDraft(); validateSequence(draft.getProperty("sequence", ""));
                         draft.setProperty("action", "s");
                         draft.setProperty("repeatmode", new String[]{"none", "pressed", "toggle", "count"}[playback.getSelectedIndex()]);
                         draft.setProperty("repeatdelay", delay.getValue().toString()); draft.setProperty("repeatcount", count.getValue().toString());
                     }
-                    case 3 -> draft.setProperty("action", "b," + bank.getSelectedIndex());
-                    case 4 -> draft.setProperty("action", "joystick");
+                    case 4 -> draft.setProperty("action", "b," + bank.getSelectedIndex());
+                    case 5 -> draft.setProperty("action", "joystick");
                 }
-                draft.setProperty("name", name.getText().strip()); if (type.getSelectedIndex() != 5) draft.remove("unsupported");
+                String commandName = name.getText().strip();
+                if (commandName.isEmpty() || commandName.equals("New command")
+                        || quickAssignment && commandName.equals(CommandStore.bindingName(action))) commandName = CommandStore.bindingName(draft.getProperty("action"));
+                draft.setProperty("name", commandName); if (type.getSelectedIndex() != 6) draft.remove("unsupported");
                 return draft;
-        }, macro);
+        }, macro, capture);
     }
     static void validateSequence(String sequence) {
         if (sequence.isBlank()) throw new IllegalArgumentException("Record a macro or enter text first.");
