@@ -92,10 +92,15 @@ public final class ProfileSidebar extends JPanel {
         row.gridy++;
         row.insets = new Insets(0, 0, 5, 0);
         details.add(new JLabel("Application executable"), row);
-        application.setToolTipText("Executable name, for example game or game.exe");
+        application.setToolTipText("Linux name or Windows .exe/path (Wine/Proton); Windows names ignore letter case");
         row.gridy++;
         row.insets = new Insets(0, 0, 10, 0);
         details.add(application, row);
+
+        JButton running = new JButton("Choose running application…");
+        running.addActionListener(event -> ApplicationPicker.show(this, application::setText));
+        row.gridy++;
+        details.add(running, row);
 
         row.gridy++;
         row.insets = new Insets(0, 0, 10, 0);

@@ -124,9 +124,19 @@ ProfileRule read_profile(const std::string& id, const std::string& directory) {
 }
 
 std::string basename(std::string value) {
+    if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
+        value = value.substr(1, value.size() - 2);
     std::replace(value.begin(), value.end(), '\\', '/');
     size_t separator = value.find_last_of('/');
     return separator == std::string::npos ? value : value.substr(separator + 1);
+}
+
+// Windows executable names are case-insensitive; native Linux names stay exact.
+std::string application_key(std::string value) {
+    std::string lower = value;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+        [](unsigned char c) { return std::tolower(c); });
+    return lower.size() >= 4 && lower.substr(lower.size() - 4) == ".exe" ? lower : value;
 }
 
 std::set<std::string> running_applications() {
@@ -140,13 +150,13 @@ std::set<std::string> running_applications() {
         std::string pid = entry.path().filename().string();
         if (pid.empty() || !std::all_of(pid.begin(), pid.end(), [](unsigned char value) { return std::isdigit(value); })) continue;
         std::filesystem::path executable = std::filesystem::read_symlink(entry.path() / "exe", error);
-        if (!error) result.insert(executable.filename().string());
+        if (!error) result.insert(application_key(executable.filename().string()));
         error.clear();
         std::ifstream command(entry.path() / "cmdline", std::ios::binary);
         std::string token;
         while (std::getline(command, token, '\0')) {
             token = basename(token);
-            if (std::regex_match(token, application)) result.insert(token);
+            if (std::regex_match(token, application)) result.insert(application_key(token));
         }
     }
     return result;
@@ -174,7 +184,7 @@ std::string ConfigPath::getSelectedProfileId() {
     const std::set<std::string> running = running_applications();
     for (const auto& profile : profiles)
         for (const auto& executable : profile.applications)
-            if (running.count(executable)) return profile.id;
+            if (running.count(application_key(executable))) return profile.id;
 
     std::string fallback = read_marker(root, "default-profile");
     return fallback.empty() ? "default" : fallback;
