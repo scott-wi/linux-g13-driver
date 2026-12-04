@@ -1,0 +1,12 @@
+target	family	release	generation	backend	image
+ubuntu-26.10	ubuntu	26.10	current	container	docker.io/library/ubuntu:26.10
+ubuntu-26.04	ubuntu	26.04	previous-and-current-lts	container	docker.io/library/ubuntu:26.04
+ubuntu-24.04	ubuntu	24.04	previous-lts	container	docker.io/library/ubuntu:24.04
+fedora-45	fedora	45	current	container	registry.fedoraproject.org/fedora:45
+fedora-44	fedora	44	previous	container	registry.fedoraproject.org/fedora:44
+arch	arch	rolling	current	container	docker.io/library/archlinux:base
+arch-previous	arch	preserved-snapshot	previous	snapshot-required	-
+popos-26.04	pop	26.04	current	vm-required	-
+popos-24.04	pop	24.04	previous	vm-required	-
+cachyos	cachyos	rolling	current	container	docker.io/cachyos/cachyos:latest
+cachyos-previous	cachyos	preserved-snapshot	previous	snapshot-required	-

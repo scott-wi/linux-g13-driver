@@ -84,6 +84,15 @@ curl() {
 main "$@"
 HARNESS
 passed=0
+# Exercise the real stdin entry point without packages, services, or hardware.
+cat "$root/install.sh" | bash -s -- --help > "$base/pipe-help"
+grep -q 'Usage: bash install.sh' "$base/pipe-help"
+passed=$((passed + 1))
+if cat "$root/install.sh" | bash -s -- --invalid-pipe-option > "$base/pipe-error" 2>&1; then
+    echo 'Piped installer ignored its arguments' >&2; exit 1
+fi
+grep -q 'Unknown option: --invalid-pipe-option' "$base/pipe-error"
+passed=$((passed + 1))
 run_ok() {
     : > "$base/calls"
     bash "$base/harness" "$@" > "$base/output" 2>&1 || { cat "$base/output"; exit 1; }

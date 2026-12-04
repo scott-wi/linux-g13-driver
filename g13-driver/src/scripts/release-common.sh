@@ -76,7 +76,14 @@ atomic_link() {
     temp=$(mktemp -d "$(dirname -- "$path")/.g13-link-XXXXXX")
     temporaries+=("$temp")
     ln -s -- "$target" "$temp/link"
-    mv -Tf -- "$temp/link" "$path"
+    # Ubuntu's uutils mv can reject a dangling relative source link when the
+    # destination points to a directory. Its bundled GNU variant preserves the
+    # same-directory atomic rename contract without unlinking current first.
+    if command -v gnumv >/dev/null 2>&1; then
+        gnumv -Tf -- "$temp/link" "$path"
+    else
+        mv -Tf -- "$temp/link" "$path"
+    fi
 }
 
 atomic_copy() {

@@ -6,18 +6,15 @@ Supported preview targets: **DNF-managed Fedora 44 and Fedora 45, x86_64**. Othe
 
 ## Install or upgrade
 
-The repository is public. Run from your normal desktop terminal and close the G13 GUI. This downloads the root installer fully before running it; no GitHub token is required. It requires curl; if missing, install it with `sudo dnf install curl`.
+Run from your normal desktop terminal as your desktop user and close the G13 GUI:
 
 ```bash
-(
-  set -e
-  temp=$(mktemp)
-  trap 'rm -f -- "$temp"' EXIT
-  curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-    'https://raw.githubusercontent.com/scott-wi/linux-g13-driver/main/install.sh' -o "$temp"
-  bash "$temp"
-)
+curl -fsSL https://raw.githubusercontent.com/scott-wi/linux-g13-driver/main/install.sh | bash
 ```
+
+The installer uses Bash features, so pipe it to `bash`. It requests sudo when
+needed. If curl is missing, install it with `sudo dnf install curl` first.
+Public downloads need no GitHub token.
 
 At least one matching main preview must have finished publishing. Repeating the command upgrades to the newest published main preview; it does not rebuild source. Check [published previews](https://github.com/scott-wi/linux-g13-driver/releases) when diagnosing a missing release.
 
