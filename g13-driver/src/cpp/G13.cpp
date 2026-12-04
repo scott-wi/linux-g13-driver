@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <sstream>
 #include <istream>
+#include <map>
+#include <cctype>
 #include <chrono> 
 #include <syslog.h> 
 
@@ -197,10 +199,17 @@ void G13::parse_bindings_from_stream(std::istream& stream) {
     raw << stream.rdbuf();
     const std::string contents = raw.str();
     bool modern_format = false;
+    bool explicit_stick_mode = false;
     std::istringstream format_lines(contents);
     std::string line;
-    while (std::getline(format_lines, line))
-        if (trim_string(line) == "format=2") modern_format = true;
+    while (std::getline(format_lines, line)) {
+        auto equals = line.find('=');
+        if (equals == std::string::npos) continue;
+        std::string key = trim_string(line.substr(0, equals));
+        std::string value = trim_string(line.substr(equals + 1));
+        if (key == "format" && (value == "2" || value == "3")) modern_format = true;
+        if (key == "stick") explicit_stick_mode = true;
+    }
     if (!modern_format)
         for (int key = G13_KEY_M1; key <= G13_KEY_M3; ++key) bank_targets[key] = key - G13_KEY_M1;
 
@@ -229,6 +238,37 @@ void G13::parse_bindings_from_stream(std::istream& stream) {
         else if (!key.empty() && key.rfind("G", 0) == 0) {
             try {
                 int gKey = std::stoi(key.substr(1));
+                if (value.rfind("q,", 0) == 0) {
+                    std::string id = value.substr(2);
+                    if (id.empty() || id.size() > 80 || !std::all_of(id.begin(), id.end(), [](unsigned char c) {
+                        return std::isalnum(c) || c == '-';
+                    })) continue;
+                    std::ifstream command(profile_directory + "/commands/" + id + ".properties");
+                    std::map<std::string, std::string> fields;
+                    std::string entry;
+                    while (std::getline(command, entry)) {
+                        auto equals = entry.find('=');
+                        if (equals != std::string::npos) fields[trim_string(entry.substr(0, equals))] = trim_string(entry.substr(equals + 1));
+                    }
+                    value = fields["action"];
+                    if (gKey < 0 || gKey >= G13_NUM_KEYS) continue;
+                    if (value == "s") {
+                        auto action = std::make_unique<MacroAction>(fields["sequence"]);
+                        std::string mode = fields["repeatmode"];
+                        int repeat = mode == "toggle" ? -1 : mode == "pressed" ? 1 : mode == "count" ? std::stoi(fields["repeatcount"]) : 0;
+                        if (mode == "count" && (repeat < 2 || repeat > 100000)) continue;
+                        action->setRepeats(repeat);
+                        int pause = fields["repeatdelay"].empty() ? 0 : std::stoi(fields["repeatdelay"]);
+                        action->setRepeatDelay(std::clamp(pause, 0, 60000));
+                        actions[gKey] = std::move(action);
+                        continue;
+                    }
+                    if (value == "joystick") {
+                        if (gKey == 35) value = "p,k.289";
+                        else if (gKey >= 36 && gKey <= 39) { if (!explicit_stick_mode) stick_mode = STICK_ABSOLUTE; }
+                        else continue;
+                    }
+                }
                 std::stringstream ss(value);
                 std::string type;
                 if (!std::getline(ss, type, ',')) continue;

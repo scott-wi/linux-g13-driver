@@ -71,6 +71,7 @@ public:
 
     void setRepeats(int r);
     int getRepeats() const;
+    void setRepeatDelay(int delay) { _repeat_delay = delay; }
 
 protected:
     void key_down() override;
@@ -85,6 +86,7 @@ private:
     std::vector<std::unique_ptr<Event>> _events;
     
     int _repeats;
+    int _repeat_delay = 0;
     
     // Threading control
     std::atomic<bool> _is_macro_running;

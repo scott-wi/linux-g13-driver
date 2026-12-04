@@ -36,7 +36,7 @@ make dependencies
 
 ## Fedora preview installation
 
-Install or upgrade a prebuilt preview with the [copy/paste instructions](docs/previews.md). The downloader supports DNF-managed Fedora 44 x86_64. It checks dependencies, verifies the archive, deploys a managed release, and restarts the user service while preserving configuration. This repository is public; authentication is optional for public downloads.
+Install or upgrade a prebuilt preview with the [copy/paste instructions](docs/previews.md). The downloader supports DNF-managed Fedora 44 and Fedora 45 x86_64. It checks dependencies, verifies the archive, deploys a managed release, and restarts the user service while preserving configuration. This repository is public; authentication is optional for public downloads.
 
 ## Build & Installation
 
@@ -105,21 +105,23 @@ g13-gui
 
 The GUI can also edit configuration while the driver is stopped.
 
-![Current light-mode configuration tool with a sample profile and text macro](docs/ConfigTool.png)
+![Configuration tool with a sample profile and reusable commands](docs/ConfigTool.png)
 
 Profiles: Select a row to edit that profile. **New…** and **Import…** are below the list; the row's three-dot menu offers **Set Default**, **Set Persistent**, and deletion. **Persistent profile** is also available in profile details. Save name and executable changes with **Save details**. Running-process matching is not foreground-window detection; selecting a row alone does not activate that profile on the device.
 
 Button layouts: Use **Editing layout** to edit M1–M3. Any control can switch layouts, including the physical M buttons, which can also be remapped as ordinary inputs. Physical layout changes update the preview even while another application has focus. Held controls briefly highlight yellow. **Device** reports the driver's last published layout and whether it belongs to the editing profile; it is not a service-health or activation acknowledgement.
 
-Bindings: Click a keypad control, then choose Pass through, Macro, or Switch layout. **Choose…** includes keyboard, mouse-button, media, and system inputs. **Joystick mode** selects mapped direction keys or analog axes for the layout. Imported modifier chords are displayed but do not yet have an editor.
+Commands: Click a keypad control, select a named command in the right sidebar, and choose **Assign to button**. Reuse commands across buttons and layouts. **New command…**, **Edit command…**, or a double-click opens the larger, resizable command dialog for keyboard/mouse/media inputs, key combinations, recorded macros, multiline text, layout switches, and joystick actions. Macros can run once, while held, toggle on/off, or a fixed number of times, with repeat delays. The sidebar retains screen-color and joystick-mode controls.
 
-Saving: Binding, color, and joystick changes save automatically. Press Enter to save a macro name; use **Save text** for text-macro content and delay. Configuration lives in `$XDG_CONFIG_HOME/g13` (normally `~/.config/g13`); named profiles have their own `profiles/<UUID>/` directories.
+Saving: Assignments, color, and joystick changes save automatically. Command edits are staged until **Save command**; Cancel discards the draft. Names appear on the preview and update everywhere the command is assigned. Configuration lives in `$XDG_CONFIG_HOME/g13` (normally `~/.config/g13`); named profiles have their own `profiles/<UUID>/` directories.
 
-Reloading: The driver watches the active layout's binding file. Macro-only edits do not trigger a reload: switch to another layout and back, change active profiles, or restart the service. See [the architecture guide](docs/architecture.md).
+Reloading: Command saves also refresh binding files to notify the driver. On first GUI launch, existing profiles migrate automatically, with original bank backups and legacy macro files preserved. Install the matching GUI and driver together; older versions cannot read command references. See [migration and rollback](docs/profile-import.md#configuration-migration-and-rollback). See [the architecture guide](docs/architecture.md).
+
+![Command dialog with text and playback settings](docs/CommandEditor.png)
 
 Appearance: Use **Dark mode** in the profiles sidebar. Drag dividers to resize sidebars, use edge chevrons to hide/show them, or choose the expand icon for theatre view. Double-click the preview to reopen the editor.
 
-![Current dark-mode configuration tool](docs/ConfigTool-dark.png)
+![Dark-mode configuration tool with reusable commands](docs/ConfigTool-dark.png)
 
 ![Theatre view with both sidebars hidden](docs/ConfigTool-theatre.png)
 
@@ -175,10 +177,10 @@ See [Release deployment](docs/releases.md) for the system-wide equivalents.
 
 ## Notes
 
-* The preview pipeline targets Fedora 44 x86_64. Broader install/upgrade validation remains open for [Debian/Ubuntu](https://github.com/scott-wi/linux-g13-driver/issues/3), [Arch](https://github.com/scott-wi/linux-g13-driver/issues/4), and [openSUSE](https://github.com/scott-wi/linux-g13-driver/issues/5). Automated tests use mocked hardware.
+* The preview pipeline targets Fedora 44 and Fedora 45 x86_64 with separate builds and runtime checks. Broader install/upgrade validation remains open for [Debian/Ubuntu](https://github.com/scott-wi/linux-g13-driver/issues/3), [Arch](https://github.com/scott-wi/linux-g13-driver/issues/4), and [openSUSE](https://github.com/scott-wi/linux-g13-driver/issues/5). Automated tests use mocked hardware.
 
 ### Windows profile import
 
 Import one Logitech Gaming Software XML export at a time into a separate named profile. Supported assignments include keys, held modifier chords, balanced key macros, US-keyboard text blocks, M1–M3 layout switches, and analog joystick actions. Existing root-level configuration remains available as **Default (existing bindings)**.
 
-Folder import, Logitech mouse-action conversion, toggle repeat, a chord editor, and Lua execution remain unimplemented. See [the import guide](docs/profile-import.md) for exact support and [the issue audit](docs/issue-audit.md) for remaining work.
+Mouse buttons, common media tasks, and Copy/Paste/Cut also import. The command list retains unassigned Windows commands and source metadata. Folder import, mouse-specific DPI/G-shift tasks, and Lua execution remain unimplemented. See [the import guide](docs/profile-import.md) for exact support and [the issue audit](docs/issue-audit.md) for remaining work.

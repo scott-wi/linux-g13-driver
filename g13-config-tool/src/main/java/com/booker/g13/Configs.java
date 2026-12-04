@@ -93,7 +93,7 @@ public class Configs {
 		try (FileInputStream fis = new FileInputStream(file.toFile())) {
 			props.load(fis);
 		}
-		if (!"2".equals(props.getProperty("format"))) {
+		if (!"2".equals(props.getProperty("format")) && !"3".equals(props.getProperty("format"))) {
 			// These physical buttons were hardcoded before format 2, so their saved values never ran.
 			props.setProperty("G29", "b,0");
 			props.setProperty("G30", "b,1");

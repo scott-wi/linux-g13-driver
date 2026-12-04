@@ -7,7 +7,7 @@ usage() {
     cat <<'HELP'
 Usage: bash install.sh [--tag preview-TAG] [--scope system|user] [--yes] [--check] [--debug-input]
 
-Install/upgrade a Fedora 44 x86_64 preview without building source.
+Install/upgrade a Fedora 44/45 x86_64 preview without building source.
 Default: newest main-branch preview; detect an existing managed user installation,
 otherwise install system-wide. Run as your desktop user, without sudo.
   --tag     Select a particular main or manually published branch preview.
@@ -185,7 +185,7 @@ main() {
     [[ -z $tag || $tag =~ ^preview-[A-Za-z0-9._-]+$ ]] || fail 'Invalid preview tag'
     [[ -z $scope || $scope == system || $scope == user ]] || fail 'Scope must be system or user'
     read_platform
-    [[ $platform == fedora && $version == 44 && $architecture == x86_64 ]] || fail "Supported target: Fedora 44 x86_64 (detected $platform $version $architecture)."
+    [[ $platform == fedora && ( $version == 44 || $version == 45 ) && $architecture == x86_64 ]] || fail "Supported targets: Fedora 44/45 x86_64 (detected $platform $version $architecture)."
     [[ ! -e /run/ostree-booted ]] || fail 'Atomic/OSTree Fedora editions need a separate installation path; this installer supports DNF-managed Fedora.'
     [[ $(id -u) != 0 ]] || fail 'Run as your desktop user without sudo; elevation is requested when needed.'
     for tool in rpm dnf sudo ldd sha256sum systemctl udevadm modprobe; do

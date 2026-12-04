@@ -1,8 +1,8 @@
 # Fedora previews
 
-The `Fedora preview` GitHub Action builds the driver and GUI in Fedora 44, runs the tests, and verifies the packaged runtime in a second clean Fedora image without compilers or Maven. Pull requests produce downloadable workflow artifacts. Successful pushes to `main` publish a GitHub prerelease; manual runs can publish previews of other branches.
+The `Fedora preview` GitHub Action builds the driver and GUI separately in Fedora 44 and Fedora 45, runs the tests in each, and verifies each packaged runtime in a matching clean Fedora image without compilers or Maven. Pull requests produce downloadable workflow artifacts. Successful pushes to `main` publish a GitHub prerelease; manual runs can publish previews of other branches.
 
-Targets initially supported: **DNF-managed Fedora 44, x86_64**. Other Fedora versions, architectures, derivatives and Atomic/OSTree editions stop with an explanatory error. A build targeting the exact distro/version is required; this is not a universal Linux archive.
+Supported preview targets: **DNF-managed Fedora 44 and Fedora 45, x86_64**. Other Fedora versions, architectures, derivatives and Atomic/OSTree editions stop with an explanatory error. A build targeting the exact distro/version is required; this is not a universal Linux archive.
 
 ## Install or upgrade
 

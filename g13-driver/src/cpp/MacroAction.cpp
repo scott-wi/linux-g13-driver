@@ -32,7 +32,8 @@ void MacroAction::execute_macro_loop() {
         }
         ++iterations;
         if (_repeats == 0 || (_repeats > 1 && iterations >= _repeats)) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        for (int remaining = std::max(1, _repeat_delay); remaining > 0 && !_should_stop; remaining -= 5)
+            std::this_thread::sleep_for(std::chrono::milliseconds(std::min(remaining, 5)));
     } while (!_should_stop);
     for (int code : held) UInput::send_event(EV_KEY, code, 0);
     if (!held.empty()) UInput::send_event(EV_SYN, SYN_REPORT, 0);
@@ -82,12 +83,14 @@ MacroAction::~MacroAction() {
 void MacroAction::key_down() {
     if (isPressed()) {
         if (_is_macro_running) {
-            // Toggle behavior: Stop if running
-            _should_stop = true;
-            if (_macro_thread.joinable()) {
-                _macro_thread.join();
+            if (_repeats == -1) {
+                _should_stop = true;
+                if (_macro_thread.joinable()) _macro_thread.join();
+                return;
             }
-            return;
+            // A new physical press can arrive while the previous release is cancelling.
+            if (!_should_stop) return;
+            if (_macro_thread.joinable()) _macro_thread.join();
         }
 
         if (_events.empty()) return;

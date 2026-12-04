@@ -217,9 +217,6 @@ public class ImageMap extends JComponent {
 
     static String bindingLabel(Key key) {
         String value = key.getMappedValue();
-        for (String prefix : List.of("Macro: ", "Chord: ", "Switch layout: ")) {
-            if (value.startsWith(prefix)) { value = value.substring(prefix.length()); break; }
-        }
         if ("Unassigned".equals(value)) return "—";
         return value.replaceAll("\\s+", " ").strip();
     }

@@ -20,6 +20,33 @@ import javax.swing.event.DocumentListener;
  * and record new sequences.
  */
 public class MacroEditorPanel extends JPanel {
+    private boolean draftMode;
+    private final java.util.Set<Integer> recordedHeld = new java.util.LinkedHashSet<>();
+    public void editDraft(Properties draft) {
+        draftMode = true;
+        setMacros(new Properties[]{draft});
+        macroSelectionBox.getParent().remove(macroSelectionBox);
+        nameText.getParent().getParent().remove(nameText.getParent());
+        saveTextButton.getParent().remove(saveTextButton);
+    }
+    public void commitDraft() {
+        if (captureMode) throw new IllegalArgumentException("Stop recording before saving the command.");
+        Properties draft = (Properties) macroSelectionBox.getSelectedItem();
+        if (isTextMacro()) {
+            try { characterDelay.commitEdit(); }
+            catch (java.text.ParseException error) { throw new IllegalArgumentException("Enter a valid character delay."); }
+            int delay = (Integer) characterDelay.getValue();
+            draft.setProperty("text", textEditor.getText());
+            draft.setProperty("characterDelay", "" + delay);
+            draft.setProperty("sequence", TextMacroCodec.sequence(textEditor.getText(), delay));
+        } else {
+            draft.setProperty("sequence", java.util.Collections.list(listModel.elements()).stream().collect(java.util.stream.Collectors.joining(",")));
+        }
+    }
+    private void persistMacro(int id, Properties macro) throws java.io.IOException {
+        if (!draftMode) Configs.saveMacro(id, macro);
+    }
+
 
 	private static final long serialVersionUID = 1L;
 
@@ -172,6 +199,7 @@ public class MacroEditorPanel extends JPanel {
 			@Override
 			public void keyPressed(KeyEvent event) {
 				if (!captureMode) return;
+                if (!recordedHeld.add(JavaToLinuxKeymapping.keyEventToCCode(event))) return;
 				// If recording delays, add a delay step before the key down event.
 				if (lastCapture != 0 && captureDelays.isSelected()) {
 					listModel.addElement("d." + (event.getWhen() - lastCapture));
@@ -183,6 +211,7 @@ public class MacroEditorPanel extends JPanel {
 			@Override
 			public void keyReleased(KeyEvent event) {
 				if (!captureMode) return;
+                if (!recordedHeld.remove(JavaToLinuxKeymapping.keyEventToCCode(event))) return;
 				// If recording delays, add a delay step before the key up event.
 				if (lastCapture != 0 && captureDelays.isSelected()) {
 					listModel.addElement("d." + (event.getWhen() - lastCapture));
@@ -245,7 +274,7 @@ public class MacroEditorPanel extends JPanel {
 	 * @return true if the macro is user-definable and can be modified, false otherwise.
 	 */
 	private boolean canModifyMacro() {
-		return macroSelectionBox.getSelectedIndex() >= (Configs.getConfigDir().equals(Configs.getRootDir()) ? Configs.DEFAULT_MACROS_COUNT : 0);
+		return draftMode || macroSelectionBox.getSelectedIndex() >= (Configs.getConfigDir().equals(Configs.getRootDir()) ? Configs.DEFAULT_MACROS_COUNT : 0);
 	}
 
 	private boolean isTextMacro() {
@@ -265,8 +294,11 @@ public class MacroEditorPanel extends JPanel {
 			recordButton.setText("Stop recording");
 			listModel.removeAllElements(); // Clear the previous sequence.
 			lastCapture = 0;
+            recordedHeld.clear();
             nameText.setEnabled(false); // Prevent name changes during recording.
 		} else {
+            for (int code : recordedHeld) listModel.addElement("ku." + code);
+            recordedHeld.clear();
 			recordButton.setText("Clear and record");
             nameText.setEnabled(canModifyMacro());
 			saveCurrentMacro();
@@ -374,6 +406,11 @@ public class MacroEditorPanel extends JPanel {
 		catch (NumberFormatException error) { characterDelay.setValue(0); }
 		((CardLayout) editorCards.getLayout()).show(editorCards, text ? "text" : "keys");
 		((CardLayout) controlCards.getLayout()).show(controlCards, text ? "text" : "keys");
+        if (draftMode) {
+            for (java.awt.Component card : controlCards.getComponents()) if (card.isVisible())
+                controlCards.setPreferredSize(card.getPreferredSize());
+            revalidate();
+        }
 		
 		final String sequence = macro.getProperty("sequence", "");
 		if (!sequence.isEmpty()) {
@@ -402,7 +439,7 @@ public class MacroEditorPanel extends JPanel {
 			macro.remove("characterDelay");
 			macro.setProperty("sequence", "");
 		}
-		try { Configs.saveMacro(macroSelectionBox.getSelectedIndex(), macro); }
+		try { persistMacro(macroSelectionBox.getSelectedIndex(), macro); }
 		catch (Exception error) { showSaveError(error); }
 		selectMacro();
 	}
@@ -423,7 +460,7 @@ public class MacroEditorPanel extends JPanel {
 			macro.setProperty("text", textEditor.getText());
 			macro.setProperty("characterDelay", Integer.toString(delay));
 			macro.setProperty("sequence", TextMacroCodec.sequence(textEditor.getText(), delay));
-			Configs.saveMacro(id, macro);
+			persistMacro(id, macro);
             firePropertyChange("macroSaved", false, true);
 			nameText.setForeground(UIManager.getColor("TextField.foreground"));
 			macroSelectionBox.repaint();
@@ -453,7 +490,7 @@ public class MacroEditorPanel extends JPanel {
 		
 		// Persist the changes.
 		try {
-			Configs.saveMacro(id, macro);
+			persistMacro(id, macro);
             firePropertyChange("macroSaved", false, true);
 		} catch (Exception e) {
 			showSaveError(e);

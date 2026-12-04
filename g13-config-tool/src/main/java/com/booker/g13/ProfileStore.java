@@ -106,6 +106,7 @@ public final class ProfileStore {
             Properties metadata = new Properties();
             metadata.setProperty("name", name);
             write(pending.resolve("profile.properties"), metadata);
+            CommandStore.migrate(pending);
             moveAtomically(pending, directory(profile));
             return find(profile.id());
         } finally { deleteTree(pending); }
@@ -126,10 +127,22 @@ public final class ProfileStore {
                 copyIfPresent(sourceDirectory, pending, "bindings-" + i + ".properties");
             for (int i = 0; i < 200; i++)
                 copyIfPresent(sourceDirectory, pending, "macro-" + i + ".properties");
+            Path sourceCommands = sourceDirectory.resolve("commands");
+            if (Files.isDirectory(sourceCommands)) {
+                // A complete modern profile brings its own catalog, including unassigned commands.
+                if ("3".equals(CommandStore.read(sourceDirectory.resolve("bindings-0.properties")).getProperty("format")))
+                    deleteTree(pending.resolve("commands"));
+                Files.createDirectories(pending.resolve("commands"));
+                try (var files = Files.list(sourceCommands)) {
+                    for (Path file : files.toList()) if (Files.isRegularFile(file))
+                        Files.copy(file, pending.resolve("commands").resolve(file.getFileName()), StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
             copyIfPresent(sourceDirectory, pending, "profile-icon.png");
             Properties metadata = readMetadata(sourceDirectory);
             metadata.setProperty("name", name);
             write(pending.resolve("profile.properties"), metadata);
+            CommandStore.migrate(pending);
             moveAtomically(pending, directory(profile));
             return find(profile.id());
         } finally { deleteTree(pending); }
@@ -141,23 +154,27 @@ public final class ProfileStore {
     }
 
     private static void writeDefaults(Path directory) throws IOException {
+        List<Properties> macros = new ArrayList<>();
+        for (int i = 0; i < Configs.DEFAULT_MACROS_COUNT; i++) {
+            Properties macro = new Properties();
+            macro.setProperty("name", Configs.defaultMacros[i][0]);
+            macro.setProperty("sequence", Configs.defaultMacros[i][1]);
+            macros.add(macro);
+            CommandStore.migratedCommand(directory, "m," + i + ",0", macros, Configs.defaultMacros[i][0]);
+        }
         for (int i = 0; i < 4; i++) {
             Properties bindings = new Properties();
             bindings.setProperty("color", "255,255,255");
-            bindings.setProperty("format", "2");
-            for (String[] binding : Configs.defaultBindings)
-                bindings.setProperty(binding[0], "p,k." + binding[1]);
-            bindings.setProperty("G29", "b,0");
-            bindings.setProperty("G30", "b,1");
-            bindings.setProperty("G31", "b,2");
+            bindings.setProperty("format", "3");
+            for (String[] binding : Configs.defaultBindings) {
+                String action = "p,k." + binding[1];
+                bindings.setProperty(binding[0], "q," + CommandStore.migratedCommand(directory, action, macros, CommandStore.bindingName(action)));
+            }
+            for (int m = 0; m < 3; m++) {
+                String action = "b," + m;
+                bindings.setProperty("G" + (29 + m), "q," + CommandStore.migratedCommand(directory, action, macros, CommandStore.bindingName(action)));
+            }
             write(directory.resolve("bindings-" + i + ".properties"), bindings);
-        }
-        for (int i = 0; i < 200; i++) {
-            Properties macro = new Properties();
-            macro.setProperty("id", Integer.toString(i));
-            macro.setProperty("name", i < Configs.DEFAULT_MACROS_COUNT ? Configs.defaultMacros[i][0] : "");
-            macro.setProperty("sequence", i < Configs.DEFAULT_MACROS_COUNT ? Configs.defaultMacros[i][1] : "");
-            write(directory.resolve("macro-" + i + ".properties"), macro);
         }
     }
 
@@ -262,16 +279,18 @@ public final class ProfileStore {
         Path pending = Files.createTempDirectory(root.resolve("profiles"), ".import-");
         try {
             for (int i = 0; i < 4; i++) write(pending.resolve("bindings-" + i + ".properties"), result.banks()[i]);
-            for (int i = 0; i < 200; i++) {
-                Properties macro = i < result.macros().size() ? result.macros().get(i) : new Properties();
-                write(pending.resolve("macro-" + i + ".properties"), macro);
-            }
+            // Compatibility for callers providing a legacy conversion; XML imports supply commands.
+            if (result.commands().isEmpty()) for (int i = 0; i < result.macros().size(); i++)
+                write(pending.resolve("macro-" + i + ".properties"), result.macros().get(i));
             Properties metadata = new Properties();
             metadata.setProperty("name", name);
             metadata.setProperty("source.guid", result.sourceGuid());
             for (int i = 0; i < result.windowsTargets().size(); i++) metadata.setProperty("windows.target." + i, result.windowsTargets().get(i));
             for (int i = 0; i < result.warnings().size(); i++) metadata.setProperty("import.warning." + i, result.warnings().get(i));
             write(pending.resolve("profile.properties"), metadata);
+            for (Properties command : result.commands())
+                CommandStore.atomic(pending.resolve("commands").resolve(command.getProperty("id") + ".properties"), command);
+            CommandStore.migrate(pending);
             Files.move(pending, directory(profile), StandardCopyOption.ATOMIC_MOVE);
             return find(profile.id());
         } finally { deleteTree(pending); }

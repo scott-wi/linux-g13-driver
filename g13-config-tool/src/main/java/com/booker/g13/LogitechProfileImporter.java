@@ -15,7 +15,7 @@ public final class LogitechProfileImporter {
     private static final String DEVICE = "Logitech.Gaming.LeftHandedController";
     public record Result(String name, String sourceGuid, List<String> windowsTargets,
                          Properties[] banks, List<Properties> macros, List<String> warnings,
-                         int importedAssignments) {}
+                         int importedAssignments, List<Properties> commands) {}
 
     public static Result read(Path source) throws IOException {
         if (Files.size(source) > 4 * 1024 * 1024) throw new IOException("Profile exceeds the 4 MiB limit.");
@@ -59,7 +59,7 @@ public final class LogitechProfileImporter {
         List<String> warnings = new ArrayList<>();
         List<String> targets = new ArrayList<>();
         for (Element target : children(profile, "target")) targets.add(target.getAttribute("path"));
-        Map<String, Element> definitions = new HashMap<>();
+        Map<String, Element> definitions = new LinkedHashMap<>();
         for (Element group : children(profile, "macros")) for (Element macro : children(group, "macro")) {
             if (definitions.put(macro.getAttribute("guid"), macro) != null)
                 throw new IOException("Duplicate macro GUID in export.");
@@ -67,6 +67,7 @@ public final class LogitechProfileImporter {
         List<Properties> macros = new ArrayList<>();
         Map<String, String> converted = new HashMap<>();
         Set<String> seen = new HashSet<>();
+        Map<String, String> accepted = new LinkedHashMap<>();
         int count = 0;
         boolean hasG13 = false;
         for (Element group : children(profile, "assignments")) {
@@ -95,6 +96,7 @@ public final class LogitechProfileImporter {
                         else if (key >= 36 && key <= 39) banks[bank].setProperty("stick", "absolute");
                         else throw new IllegalArgumentException("joystick action requires the stick or its press button");
                     } else banks[bank].setProperty("G" + key, binding);
+                    accepted.put(bank + ":" + key, guid);
                     count++;
                 } catch (IllegalArgumentException e) { warnings.add(label + ": " + e.getMessage() + "; left unassigned."); }
             }
@@ -117,9 +119,43 @@ public final class LogitechProfileImporter {
         }
         warnings.add("Only explicit active G13 assignments are imported. Missing assignments remain unassigned; M1–M3 switch layouts by default.");
         if (!targets.isEmpty()) warnings.add("Windows executable paths are saved for reference; add the Linux executable in the profile sidebar.");
+        List<Properties> commands = new ArrayList<>();
+        Map<String, String> commandIds = new HashMap<>();
+        for (var definition : definitions.entrySet()) {
+            String guid = definition.getKey();
+            Element element = definition.getValue();
+            String id = UUID.nameUUIDFromBytes(guid.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+            String binding = converted.get(guid);
+            String failure = "";
+            if (binding == null) try { binding = convertAction(element, macros); }
+            catch (IllegalArgumentException error) { binding = "unsupported"; failure = error.getMessage(); }
+            Properties command = CommandStore.fromBinding(id, element.getAttribute("name"), binding, macros);
+            command.setProperty("source.guid", guid);
+            command.setProperty("source.xml", sourceXml(element));
+            for (int i = 0; i < element.getAttributes().getLength(); i++) {
+                Node attribute = element.getAttributes().item(i);
+                command.setProperty("source." + attribute.getNodeName(), attribute.getNodeValue());
+            }
+            if (!failure.isEmpty()) command.setProperty("unsupported", failure);
+            commands.add(command);
+            commandIds.put(guid, id);
+        }
+        for (var assignment : accepted.entrySet()) {
+            String[] parts = assignment.getKey().split(":");
+            banks[Integer.parseInt(parts[0])].setProperty("G" + parts[1], "q," + commandIds.get(assignment.getValue()));
+        }
+        for (int layout = 0; layout < 3; layout++) {
+            String binding = "b," + layout;
+            String id = "layout-" + layout;
+            commands.add(CommandStore.fromBinding(id, "Switch to M" + (layout + 1), binding, macros));
+            for (Properties bank : banks) {
+                if (binding.equals(bank.getProperty("G" + (29 + layout)))) bank.setProperty("G" + (29 + layout), "q," + id);
+            }
+        }
+        for (Properties bank : banks) bank.setProperty("format", "3");
         String name = profile.getAttribute("name").strip();
         return new Result(name.isEmpty() ? "Imported profile" : name, profile.getAttribute("guid"),
-                List.copyOf(targets), banks, List.copyOf(macros), List.copyOf(warnings), count);
+                List.copyOf(targets), banks, List.copyOf(macros), List.copyOf(warnings), count, List.copyOf(commands));
     }
 
     // LGS G23/G24/G25 are thumb buttons/press; G26..29 run clockwise from up.
@@ -137,19 +173,48 @@ public final class LogitechProfileImporter {
         Element action = actions.get(0);
         String type = action.getLocalName();
         String repeat = macro.getAttribute("repeatmode");
-        if (!repeat.isEmpty() && !repeat.equals("none") && !repeat.equals("pressed"))
+        if (!repeat.isEmpty() && !repeat.equals("none") && !repeat.equals("pressed") && !repeat.equals("toggle"))
             throw new IllegalArgumentException("unsupported repeat mode: " + repeat);
         if (type.equals("keystroke")) {
-            if (!repeat.isEmpty() && !repeat.equals("none")) throw new IllegalArgumentException("repeating keystroke not supported");
             List<Element> keys = children(action, "key");
             if (keys.size() != 1) throw new IllegalArgumentException("invalid keystroke");
             List<Integer> codes = new ArrayList<>();
             for (Element modifier : children(action, "modifier")) codes.add(keyCode(modifier.getAttribute("value")));
             codes.add(keyCode(keys.get(0).getAttribute("value")));
+            if (repeat.equals("pressed") || repeat.equals("toggle")) {
+                List<String> sequence = new ArrayList<>();
+                for (int code : codes) sequence.add("kd." + code);
+                for (int i = codes.size() - 1; i >= 0; i--) sequence.add("ku." + codes.get(i));
+                return sequenceMacro(macro, macros, String.join(",", sequence));
+            }
             if (codes.size() == 1) return "p,k." + codes.get(0);
             return "c," + String.join(",", codes.stream().map(String::valueOf).toList());
         }
+        if (type.equals("mousefunction") || type.equals("media") || type.equals("hotkeys")) {
+            List<Element> tasks = children(action, "do");
+            if (tasks.size() != 1) throw new IllegalArgumentException("invalid " + type);
+            String task = tasks.get(0).getAttribute("task").toLowerCase(Locale.ROOT);
+            String binding = switch (task) {
+                case "leftclick" -> "p,k.272"; case "rightclick" -> "p,k.273";
+                case "middleclick" -> "p,k.274"; case "back" -> "p,k.275"; case "forward" -> "p,k.276";
+                case "nexttrack" -> "p,k.163"; case "previoustrack" -> "p,k.165";
+                case "playpause" -> "p,k.164"; case "stop" -> "p,k.166";
+                case "mute" -> "p,k.113"; case "volumeup" -> "p,k.115"; case "volumedown" -> "p,k.114";
+                case "copy" -> "c,29,46"; case "paste" -> "c,29,47"; case "cut" -> "c,29,45";
+                default -> throw new IllegalArgumentException("unsupported " + type + ": " + task);
+            };
+            if (repeat.equals("pressed") || repeat.equals("toggle")) {
+                List<String> sequence = new ArrayList<>();
+                String keys = binding.startsWith("p,k.") ? binding.substring(4) : binding.substring(2);
+                String[] codes = keys.split(",");
+                for (String code : codes) sequence.add("kd." + code);
+                for (int i = codes.length - 1; i >= 0; i--) sequence.add("ku." + codes[i]);
+                return sequenceMacro(macro, macros, String.join(",", sequence));
+            }
+            return binding;
+        }
         if (type.equals("function")) {
+            if (repeat.equals("pressed") || repeat.equals("toggle")) throw new IllegalArgumentException("layout functions cannot repeat");
             List<Element> commands = children(action, "do");
             if (commands.size() != 1) throw new IllegalArgumentException("invalid function action");
             return switch (commands.get(0).getAttribute("task").toUpperCase(Locale.ROOT)) {
@@ -159,7 +224,10 @@ public final class LogitechProfileImporter {
                 default -> throw new IllegalArgumentException("unsupported function: " + commands.get(0).getAttribute("task"));
             };
         }
-        if (type.equals("joystick")) return "joystick";
+        if (type.equals("joystick")) {
+            if (repeat.equals("pressed") || repeat.equals("toggle")) throw new IllegalArgumentException("joystick actions cannot repeat");
+            return "joystick";
+        }
         if (type.equals("textblock")) return convertText(action, macro, macros);
         if (!type.equals("multikey")) throw new IllegalArgumentException("unsupported action: " + type);
         List<String> sequence = new ArrayList<>();
@@ -182,14 +250,19 @@ public final class LogitechProfileImporter {
             }
         }
         if (!held.isEmpty() || sequence.isEmpty()) throw new IllegalArgumentException("empty or unbalanced key macro");
-        int repeats = repeat.equals("pressed") ? 1 : 0;
-        if (repeats == 1) sequence.add("d." + Math.max(1, delay(macro.getAttribute("repeatdelay").isEmpty() ? "1" : macro.getAttribute("repeatdelay"))));
-        if (macros.size() >= 200) throw new IllegalArgumentException("200-macro limit reached");
+        return sequenceMacro(macro, macros, String.join(",", sequence));
+    }
+
+    private static String sequenceMacro(Element macro, List<Properties> macros, String sequence) {
+        String repeat = macro.getAttribute("repeatmode");
+        int repeats = repeat.equals("toggle") ? -1 : repeat.equals("pressed") ? 1 : 0;
+        int pause = delay(macro.getAttribute("repeatdelay").isEmpty() ? "0" : macro.getAttribute("repeatdelay"));
         int id = macros.size();
         Properties props = new Properties();
         props.setProperty("id", "" + id);
         props.setProperty("name", macro.getAttribute("name"));
-        props.setProperty("sequence", String.join(",", sequence));
+        props.setProperty("sequence", sequence);
+        props.setProperty("repeatdelay", "" + pause);
         macros.add(props);
         return "m," + id + "," + repeats;
     }
@@ -205,17 +278,22 @@ public final class LogitechProfileImporter {
         String text = entry.getTextContent();
         String sequence = TextMacroCodec.sequence(text, delay);
         if (sequence.isEmpty()) throw new IllegalArgumentException("empty text block");
-        if (macros.size() >= 200) throw new IllegalArgumentException("200-macro limit reached");
-        int id = macros.size();
-        Properties props = new Properties();
-        props.setProperty("id", Integer.toString(id));
-        props.setProperty("name", macro.getAttribute("name"));
+        String binding = sequenceMacro(macro, macros, sequence);
+        Properties props = macros.get(macros.size() - 1);
         props.setProperty("type", "text");
         props.setProperty("text", text);
         props.setProperty("characterDelay", Integer.toString(delay));
-        props.setProperty("sequence", sequence);
-        macros.add(props);
-        return "m," + id + ",0";
+        return binding;
+    }
+
+    private static String sourceXml(Element element) {
+        try {
+            var transformer = javax.xml.transform.TransformerFactory.newInstance().newTransformer();
+            transformer.setOutputProperty(javax.xml.transform.OutputKeys.OMIT_XML_DECLARATION, "yes");
+            var output = new java.io.StringWriter();
+            transformer.transform(new javax.xml.transform.dom.DOMSource(element), new javax.xml.transform.stream.StreamResult(output));
+            return output.toString();
+        } catch (javax.xml.transform.TransformerException error) { throw new IllegalArgumentException("Cannot preserve command XML", error); }
     }
 
     private static int delay(String value) {
