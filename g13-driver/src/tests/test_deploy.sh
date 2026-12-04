@@ -1,6 +1,6 @@
 #!/bin/bash
 # Integration tests use only Bash/standard utilities and temporary staging roots.
-set -euo pipefail
+set -Eeuo pipefail
 test_script=$(readlink -f -- "${BASH_SOURCE[0]}")
 source_dir=$(CDPATH= cd -- "$(dirname -- "$test_script")/.." && pwd)
 . "$source_dir/scripts/release-common.sh"
@@ -55,6 +55,20 @@ test_update_rollback() {
     assert_contains "$base/output" g13-test-one
     "$root/current/bin/g13-release" status --destdir "$stage" > "$base/output"
     assert_contains "$base/output" g13-test-one
+}
+
+test_atomic_link_gnu_alternative() {
+    # Simulate an mv that refuses dangling-source -> directory-link replacement.
+    # The optional GNU alternative must retain atomic replacement on reinstall.
+    real_mv=$(readlink -f -- "$(command -v gnumv || command -v mv)")
+    rm -f -- "$base/tools/gnumv" "$base/tools/mv"
+    printf '#!/bin/bash\nprintf used > %q\nexec %q "$@"\n' "$base/gnu-mv-used" "$real_mv" > "$base/tools/gnumv"
+    printf '#!/bin/bash\nif [[ $1 == -Tf && -L $3 && -d $4 ]]; then exit 99; fi\nexec %q "$@"\n' "$real_mv" > "$base/tools/mv"
+    chmod 755 "$base/tools/gnumv" "$base/tools/mv"
+    run_deploy install
+    run_deploy install
+    [[ -f $base/gnu-mv-used ]]
+    assert_eq "$(readlink "$root/current")" releases/g13-test-one
 }
 
 test_corruption_and_metadata() {
@@ -208,7 +222,7 @@ test_runtime_preflight() {
     [[ -f $XDG_DATA_HOME/linux-g13-driver/current/release.meta && ! -e $base/runtime-command ]]
 }
 
-tests=(test_update_rollback test_corruption_and_metadata test_system_layout test_input_debug_flag
+tests=(test_update_rollback test_atomic_link_gnu_alternative test_corruption_and_metadata test_system_layout test_input_debug_flag
     test_user_layout_and_launchers test_legacy_migration test_desktop_migration_and_quoting test_platform_and_inventory
     test_history_symlinks_and_permissions test_hardware_and_staging_guards test_runtime_preflight)
 if (($# == 0)); then
@@ -233,6 +247,10 @@ mkdir -p "$base/tools"
 for utility in bash cat chmod cmp cp dirname find grep head install ln mkdir mktemp mv readlink realpath rm rmdir sed sha256sum sort stat uname; do
     ln -s "$(command -v "$utility")" "$base/tools/$utility"
 done
+# Ubuntu ships GNU alternatives alongside its default uutils implementations.
+if command -v gnumv >/dev/null 2>&1; then
+    ln -s "$(command -v gnumv)" "$base/tools/gnumv"
+fi
 for utility in systemctl udevadm; do
     printf '#!/bin/sh\nprintf "called\\n" > "%s"\nexit 99\n' "$base/runtime-command" > "$base/tools/$utility"
     chmod 755 "$base/tools/$utility"

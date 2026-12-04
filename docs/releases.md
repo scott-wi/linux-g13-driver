@@ -37,6 +37,10 @@ not universal Linux binaries. The installer checks distro/version and architectu
 and, for live installs, checks Java and native shared libraries before deployment.
 `--allow-platform-mismatch` is an explicit override, not a compatibility guarantee.
 
+For repeatable local container checks across distribution families, see
+[Local distribution testing](distro-testing.md). Desktop and hardware validation
+remain separate.
+
 ## Install a release
 
 After building, choose one scope:

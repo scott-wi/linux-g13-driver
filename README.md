@@ -1,6 +1,42 @@
 # G13 Linux Driver & GUI (Modernized Fork)
 
-This is a modernized fork of the G13 driver for Linux.
+A Linux driver and configuration GUI for the Logitech G13. Validated distributions
+include **Ubuntu, Fedora, Arch Linux, and CachyOS**; see
+[distribution support](#distribution-support) for versions and test coverage.
+
+## Install directly from GitHub
+
+Prebuilt previews are available for DNF-managed Fedora 44 and 45 on x86_64.
+For Ubuntu, Arch Linux, and CachyOS, use the [source-build instructions](#build--installation).
+
+Close the G13 configuration window, then run this as your normal desktop user:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/scott-wi/linux-g13-driver/main/install.sh | bash
+```
+
+The installer requests sudo when needed, installs or upgrades the latest preview,
+and preserves your configuration. See [options and recovery](docs/previews.md).
+
+## Distribution support
+
+The following x86_64 environments have passed automated source builds, tests,
+clean-runtime dependency checks, and staged user/system installation checks:
+
+| Distribution | Validated versions | Installation method |
+| --- | --- | --- |
+| Fedora | 45 and 44 | GitHub preview installer above, or source build |
+| Ubuntu | 26.10, 26.04 LTS, and 24.04 LTS | [Build from source](#build--installation) |
+| Arch Linux | Current rolling packages | [Build from source](#build--installation) |
+| CachyOS | Current rolling packages, generic x86_64 image | [Build from source](#build--installation) |
+
+These are container validation results, not complete desktop or physical-device
+certification. GUI/tray integration, live systemd startup, udev permissions,
+reboot persistence, and G13 hardware behavior still need separate validation.
+Pop!_OS 26.04/24.04 and previous Arch/CachyOS snapshots remain unvalidated.
+See [the test matrix and its coverage](docs/distro-testing.md).
+
+## About this fork
 
 Forked from [Lordbooker/linux-g13-driver](https://github.com/Lordbooker/linux-g13-driver). Thanks to the original maintainer for building the foundation.
 
@@ -33,10 +69,6 @@ Install build dependencies using the helper at `g13-driver/src/scripts/install_d
 ```bash
 make dependencies
 ```
-
-## Fedora preview installation
-
-Install or upgrade a prebuilt preview with the [copy/paste instructions](docs/previews.md). The downloader supports DNF-managed Fedora 44 and Fedora 45 x86_64. It checks dependencies, verifies the archive, deploys a managed release, and restarts the user service while preserving configuration. This repository is public; authentication is optional for public downloads.
 
 ## Build & Installation
 
@@ -127,23 +159,6 @@ Appearance: Use **Dark mode** in the profiles sidebar. Drag dividers to resize s
 
 These images use synthetic sample configuration. [Regenerate the screenshots](docs/screenshots/README.md) from current sources without accessing your device or settings.
 
-### Use the built-in Mapping Set (for external tools)
-
-The driver creates default binding files when they are missing. You can edit these directly or remap the virtual inputs with external tools; the GUI is optional. Driver-created and GUI-created legacy defaults differ, so inspect your actual files before relying on a particular mapping.
-
-Binding files can assign `b,0`, `b,1`, or `b,2` to any control to switch layouts. Physical M1–M3 use these actions by default. Selecting a layout in the GUI only chooses the layout being edited.
-
-### Manually create your own Mapping Set
-
-If you don't want to use the GUI App, you can edit the files manually in `~/.config/g13/`.
-
-* **Usage Example:** To map the printed **G20** key to **T** (Linux keycode 20), edit `bindings-0.properties` in the relevant profile directory:
-    ```ini
-    G19=p,k.20
-    ```
-
-Internal G-key indices are zero-based: printed G1 is `G0`, and printed G20 is `G19`. See [keycodes and button labels](docs/keycodes.md) for more mappings. [Configuration formats](docs/architecture.md#named-profiles-and-configuration) cover layout switches, chords, macros, and analog mode.
-
 ### Using the Display (scripting)
 
 You can write text to the display using a simple pipe command:
@@ -177,7 +192,7 @@ See [Release deployment](docs/releases.md) for the system-wide equivalents.
 
 ## Notes
 
-* The preview pipeline targets Fedora 44 and Fedora 45 x86_64 with separate builds and runtime checks. Broader install/upgrade validation remains open for [Debian/Ubuntu](https://github.com/scott-wi/linux-g13-driver/issues/3), [Arch](https://github.com/scott-wi/linux-g13-driver/issues/4), and [openSUSE](https://github.com/scott-wi/linux-g13-driver/issues/5). Automated tests use mocked hardware.
+* Published previews target Fedora 44 and Fedora 45 x86_64. The [distribution support table](#distribution-support) lists additional environments validated with local container builds. Desktop/device validation and broader Debian/openSUSE coverage remain open; automated native tests use mocked hardware.
 
 ### Windows profile import
 

@@ -21,7 +21,7 @@ build-driver:
 	cmake --build ../build
 
 build-gui:
-	cd ../../g13-config-tool && mvn -B -ntp package -DskipTests
+	bash scripts/build-gui.sh
 
 release: build-driver build-gui
 	G13_INPUT_DEBUG_BUILD=$(INPUT_DEBUG) bash scripts/release.sh
@@ -51,6 +51,8 @@ hardware:
 	bash "$(RELEASE)/install.sh" hardware $(if $(DESTDIR),--destdir "$(DESTDIR)")
 
 test:
+	bash tests/test_build_gui.sh
+	bash tests/test_distro_runner.sh
 	bash tests/test_deploy.sh
 	bash tests/test_preview.sh
 	bash tests/test_profiles.sh

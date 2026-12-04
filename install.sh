@@ -214,4 +214,12 @@ main() {
     extract_release
     activate_release
 }
-if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi
+# Bash does not populate BASH_SOURCE when reading a script from a pipe.
+if [[ ${BASH_SOURCE[0]:-$0} == "$0" ]]; then
+    if [[ -z ${BASH_SOURCE[0]:-} ]] && { true </dev/tty; } 2>/dev/null; then
+        # The pipe carries the script; interactive package prompts need the TTY.
+        main "$@" </dev/tty
+    else
+        main "$@"
+    fi
+fi
