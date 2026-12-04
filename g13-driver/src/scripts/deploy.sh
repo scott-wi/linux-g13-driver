@@ -53,12 +53,14 @@ if [[ $scope == system ]]; then
     install_root=/usr/local/lib/linux-g13-driver
     bin=/usr/local/bin
     unit=/etc/systemd/user/g13.service
+    desktop=/usr/local/share/applications/linux-g13-driver.desktop
 else
     install_root=${XDG_DATA_HOME:-$HOME/.local/share}/linux-g13-driver
     bin=$HOME/.local/bin
     unit=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/g13.service
+    desktop=${XDG_DATA_HOME:-$HOME/.local/share}/applications/linux-g13-driver.desktop
 fi
-for path in "$install_root" "$bin" "$unit"; do absolute_path "$path"; done
+for path in "$install_root" "$bin" "$unit" "$desktop"; do absolute_path "$path"; done
 root=$destdir$install_root
 rules=$destdir/etc/udev/rules.d/99-g13.rules
 temporaries=() lock_owned=false
@@ -127,6 +129,8 @@ if [[ -z $destdir ]]; then
     [[ $libraries != *'not found'* ]] || die "Native runtime dependencies unavailable: $libraries"
 fi
 
+# Desktop Entry Exec paths cannot contain an equals sign.
+[[ $install_root != *=* ]] || die 'Application menu launcher path cannot contain an equals sign'
 commands=(linux-g13-driver g13-gui g13-release)
 conflicts=()
 for name in "${commands[@]}"; do
@@ -138,6 +142,10 @@ done
 if exists "$destdir$unit" && ! { [[ -f $destdir$unit && ! -L $destdir$unit ]] &&
     [[ $(head -n 1 -- "$destdir$unit") == '# Managed by the G13 release installer.' ]]; }; then
     conflicts+=("$destdir$unit")
+fi
+if exists "$destdir$desktop" && ! { [[ -f $destdir$desktop && ! -L $destdir$desktop ]] &&
+    [[ $(head -n 1 -- "$destdir$desktop") == '# Managed by the G13 release installer.' ]]; }; then
+    conflicts+=("$destdir$desktop")
 fi
 if [[ $scope == system ]] && exists "$rules" && ! { [[ -f $rules && ! -L $rules ]] &&
     cmp -s "$rules" "$source_dir/share/udev/99-g13.rules"; }; then
@@ -184,6 +192,26 @@ while IFS= read -r line || [[ -n $line ]]; do
     fi
 done < "$target/share/systemd/g13.service.in" > "$generated"
 atomic_copy "$generated" "$destdir$unit"
+# Desktop Entry values are unescaped before Exec quoting is processed, so escape
+# the quoted executable first, then escape those backslashes for the value layer.
+gui=$install_root/current/bin/g13-gui
+gui=${gui//\\/\\\\}
+gui=${gui//\"/\\\"}
+gui=${gui//\`/\\\`}
+gui=${gui//\$/\\\$}
+gui=${gui//%/%%}
+gui=${gui//\\/\\\\}
+gui=${gui//$'\t'/\\t}
+generated_desktop=$(mktemp "$root/.g13-desktop-XXXXXX")
+temporaries+=("$generated_desktop")
+{
+    printf '%s\n' '# Managed by the G13 release installer.' '[Desktop Entry]' \
+        'Type=Application' 'Name=G13 Configuration' 'Comment=Configure Logitech G13 profiles, bindings, and macros'
+    printf 'Exec="%s"\n' "$gui"
+    printf '%s\n' 'Icon=input-gaming' 'Terminal=false' 'Categories=Settings;HardwareSettings;' \
+        'Keywords=Logitech;G13;keypad;profiles;macros;'
+} > "$generated_desktop"
+atomic_copy "$generated_desktop" "$destdir$desktop"
 if [[ $scope == system ]]; then atomic_copy "$target/share/udev/99-g13.rules" "$rules"; fi
 if [[ -n $current && $current != "$relative" ]]; then atomic_link "$root/previous" "$current"; fi
 atomic_link "$root/current" "$relative"

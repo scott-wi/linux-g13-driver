@@ -202,6 +202,18 @@ public final class ProfileSidebar extends JPanel {
         } catch (IOException | IllegalArgumentException error) { listener.error(error); }
     }
 
+    private void copyProfile(ProfileStore.Profile source) {
+        if (!listener.profileChangeAllowed()) return;
+        String name = (String) JOptionPane.showInputDialog(this, "New profile name", "Copy profile",
+                JOptionPane.PLAIN_MESSAGE, null, null, source.name() + " copy");
+        if (name == null) return;
+        try {
+            ProfileStore.Profile copied = store.copy(source, name);
+            refresh(copied);
+            listener.selected(copied);
+        } catch (IOException | IllegalArgumentException error) { listener.error(error); }
+    }
+
     private void deleteProfile(ProfileStore.Profile profile) {
         if (!listener.profileChangeAllowed()) return;
         if (JOptionPane.showConfirmDialog(this, "Delete profile ‘" + profile.name() + "’?",
@@ -252,6 +264,7 @@ public final class ProfileSidebar extends JPanel {
         JPopupMenu menu = new JPopupMenu();
         JMenuItem makeDefault = new JMenuItem("Set Default");
         JCheckBoxMenuItem makePersistent = new JCheckBoxMenuItem("Set Persistent");
+        JMenuItem copy = new JMenuItem("Copy…");
         JMenuItem delete = new JMenuItem("Delete");
         try {
             makeDefault.setEnabled(!store.defaultProfile().id().equals(profile.id()));
@@ -260,11 +273,13 @@ public final class ProfileSidebar extends JPanel {
         } catch (IOException error) { listener.error(error); }
         makeDefault.addActionListener(action -> setDefault(profile));
         makePersistent.addActionListener(action -> setPersistent(profile, makePersistent.isSelected()));
+        copy.addActionListener(action -> copyProfile(profile));
         delete.addActionListener(action -> deleteProfile(profile));
         delete.setEnabled(!profile.id().equals("default"));
         menu.add(makeDefault);
         menu.add(makePersistent);
         menu.addSeparator();
+        menu.add(copy);
         menu.add(delete);
         return menu;
     }

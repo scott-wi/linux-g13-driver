@@ -102,30 +102,63 @@ public final class ProfileStore {
         Files.createDirectories(root.resolve("profiles"));
         Path pending = Files.createTempDirectory(root.resolve("profiles"), ".new-");
         try {
-            for (int i = 0; i < 4; i++) {
-                Properties bindings = new Properties();
-                bindings.setProperty("color", "255,255,255");
-                bindings.setProperty("format", "2");
-                for (String[] binding : Configs.defaultBindings)
-                    bindings.setProperty(binding[0], "p,k." + binding[1]);
-                bindings.setProperty("G29", "b,0");
-                bindings.setProperty("G30", "b,1");
-                bindings.setProperty("G31", "b,2");
-                write(pending.resolve("bindings-" + i + ".properties"), bindings);
-            }
-            for (int i = 0; i < 200; i++) {
-                Properties macro = new Properties();
-                macro.setProperty("id", Integer.toString(i));
-                macro.setProperty("name", i < Configs.DEFAULT_MACROS_COUNT ? Configs.defaultMacros[i][0] : "");
-                macro.setProperty("sequence", i < Configs.DEFAULT_MACROS_COUNT ? Configs.defaultMacros[i][1] : "");
-                write(pending.resolve("macro-" + i + ".properties"), macro);
-            }
+            writeDefaults(pending);
             Properties metadata = new Properties();
             metadata.setProperty("name", name);
             write(pending.resolve("profile.properties"), metadata);
             moveAtomically(pending, directory(profile));
             return find(profile.id());
         } finally { deleteTree(pending); }
+    }
+
+    /** Copy only profile data, never runtime files or global selection markers. */
+    public Profile copy(Profile source, String requestedName) throws IOException {
+        String name = uniqueName(normalizeName(requestedName));
+        if (exact(source.id()).isEmpty()) throw new IOException("Profile is incomplete or missing.");
+        Path sourceDirectory = directory(source);
+        Profile profile = new Profile(UUID.randomUUID().toString(), name, null, List.of());
+        Files.createDirectories(root.resolve("profiles"));
+        Path pending = Files.createTempDirectory(root.resolve("profiles"), ".copy-");
+        try {
+            // Legacy profiles may omit files; materialize their GUI defaults in the copy only.
+            writeDefaults(pending);
+            for (int i = 0; i < 4; i++)
+                copyIfPresent(sourceDirectory, pending, "bindings-" + i + ".properties");
+            for (int i = 0; i < 200; i++)
+                copyIfPresent(sourceDirectory, pending, "macro-" + i + ".properties");
+            copyIfPresent(sourceDirectory, pending, "profile-icon.png");
+            Properties metadata = readMetadata(sourceDirectory);
+            metadata.setProperty("name", name);
+            write(pending.resolve("profile.properties"), metadata);
+            moveAtomically(pending, directory(profile));
+            return find(profile.id());
+        } finally { deleteTree(pending); }
+    }
+
+    private static void copyIfPresent(Path source, Path destination, String file) throws IOException {
+        Path from = source.resolve(file);
+        if (Files.exists(from)) Files.copy(from, destination.resolve(file), StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    private static void writeDefaults(Path directory) throws IOException {
+        for (int i = 0; i < 4; i++) {
+            Properties bindings = new Properties();
+            bindings.setProperty("color", "255,255,255");
+            bindings.setProperty("format", "2");
+            for (String[] binding : Configs.defaultBindings)
+                bindings.setProperty(binding[0], "p,k." + binding[1]);
+            bindings.setProperty("G29", "b,0");
+            bindings.setProperty("G30", "b,1");
+            bindings.setProperty("G31", "b,2");
+            write(directory.resolve("bindings-" + i + ".properties"), bindings);
+        }
+        for (int i = 0; i < 200; i++) {
+            Properties macro = new Properties();
+            macro.setProperty("id", Integer.toString(i));
+            macro.setProperty("name", i < Configs.DEFAULT_MACROS_COUNT ? Configs.defaultMacros[i][0] : "");
+            macro.setProperty("sequence", i < Configs.DEFAULT_MACROS_COUNT ? Configs.defaultMacros[i][1] : "");
+            write(directory.resolve("macro-" + i + ".properties"), macro);
+        }
     }
 
     public void delete(Profile profile) throws IOException {

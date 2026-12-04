@@ -512,6 +512,9 @@ public class ProfileGuiTest {
                 editorLayout.setSelectedIndex(2);
                 checkProfileMenuClicks(sidebar);
                 JPopupMenu profileMenu = sidebar.profileMenu(saved);
+                ProfileImportTest.check(menuItem(profileMenu, "Copy…").isEnabled()
+                        && menuItem(sidebar.profileMenu(store.find("default")), "Copy…").isEnabled(),
+                        "named and existing-bindings profiles must be copyable");
                 menuItem(profileMenu, "Set Default").doClick();
                 ProfileImportTest.check(store.defaultProfile().id().equals(saved.id()), "default button failed");
                 persistentDetails.doClick();
