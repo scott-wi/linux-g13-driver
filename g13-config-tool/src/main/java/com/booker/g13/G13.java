@@ -91,6 +91,7 @@ public class G13 extends JPanel {
 			}
 		});
 
+        keybindPanel.enableCommandDrops(g13Label);
         keybindPanel.addPropertyChangeListener("bindingsSaved", event -> refreshBindingLabels());
         profileSidebar = new ProfileSidebar(profileStore, new ProfileSidebar.Listener() {
             @Override public void selected(ProfileStore.Profile profile) {

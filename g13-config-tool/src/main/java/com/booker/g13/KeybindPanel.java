@@ -2,6 +2,7 @@ package com.booker.g13;
 
 import java.awt.*;
 import java.awt.event.*;
+import java.awt.datatransfer.*;
 import java.io.IOException;
 import java.util.*;
 import javax.swing.*;
@@ -14,7 +15,11 @@ public class KeybindPanel extends JPanel {
     private final JButton assign = new JButton("Assign to button");
     private final JButton unassign = new JButton("Unassign button");
     private final JComboBox<String> joystick = new JComboBox<>(new String[]{"Mapped keys", "Analog joystick"});
+    private record CommandDrag(KeybindPanel source, long layoutRevision, String id) {}
+    private static final DataFlavor COMMAND_FLAVOR = new DataFlavor(
+            DataFlavor.javaJVMLocalObjectMimeType + ";class=" + CommandDrag.class.getName(), "G13 command");
     private Properties bindings;
+    private long layoutRevision;
     private int bank;
     private Key key;
     private boolean loading;
@@ -63,9 +68,19 @@ public class KeybindPanel extends JPanel {
             Color chosen = JColorChooser.showDialog(this, "Screen color", new Color(Integer.parseInt(rgb[0]), Integer.parseInt(rgb[1]), Integer.parseInt(rgb[2])));
             if (chosen != null) { bindings.setProperty("color", chosen.getRed() + "," + chosen.getGreen() + "," + chosen.getBlue()); save(); }
         });
+        enableCommandDragging();
         setSelectedKey(null);
     }
+
+    private void enableCommandDragging() {
+        list.setTransferHandler(new TransferHandler() {
+            @Override public int getSourceActions(JComponent source) { return COPY; }
+            @Override protected Transferable createTransferable(JComponent source) { return commandTransfer(); }
+        });
+        if (!GraphicsEnvironment.isHeadless()) list.setDragEnabled(true);
+    }
     public void setBindings(int bank, Properties bindings) {
+        layoutRevision++;
         this.bank = bank; this.bindings = bindings; loading = true;
         joystick.setSelectedIndex("absolute".equals(bindings.getProperty("stick")) ? 1 : 0); loading = false;
         reloadCommands(); setSelectedKey(null);
@@ -108,15 +123,101 @@ public class KeybindPanel extends JPanel {
     private void unassignKey() {
         if (key != null && bindings != null) { bindings.remove("G" + key.getG13KeyCode()); save(); }
     }
-    private void assignCommand(Properties command) {
-        if (key == null || command == null || command.containsKey("unsupported")) return;
-        if ("joystick".equals(command.getProperty("action"))) {
-            if (key.getG13KeyCode() < 35 || key.getG13KeyCode() > 39) {
-                JOptionPane.showMessageDialog(this, "Assign a joystick command to a joystick direction or its press button."); return;
+    Transferable commandTransfer() {
+        Properties command = list.getSelectedValue();
+        if (bindings == null || command == null || command.containsKey("unsupported")) return null;
+        String id = command.getProperty("id");
+        if (id == null) return null;
+        CommandDrag drag = new CommandDrag(this, layoutRevision, id);
+        return new Transferable() {
+            @Override public DataFlavor[] getTransferDataFlavors() { return new DataFlavor[]{COMMAND_FLAVOR}; }
+            @Override public boolean isDataFlavorSupported(DataFlavor flavor) { return COMMAND_FLAVOR.equals(flavor); }
+            @Override public Object getTransferData(DataFlavor flavor) throws UnsupportedFlavorException {
+                if (!isDataFlavorSupported(flavor)) throw new UnsupportedFlavorException(flavor);
+                return drag;
             }
-            if (key.getG13KeyCode() >= 36) { bindings.setProperty("stick", "absolute"); loading = true; joystick.setSelectedIndex(1); loading = false; }
+        };
+    }
+
+    void enableCommandDrops(ImageMap preview) {
+        preview.setTransferHandler(new TransferHandler() {
+            @Override public boolean canImport(TransferSupport support) {
+                return support.isDrop() && support.isDataFlavorSupported(COMMAND_FLAVOR)
+                        && (support.getSourceDropActions() & COPY) != 0
+                        && dropCandidate(support.getTransferable(),
+                                preview.keyAtComponent(support.getDropLocation().getDropPoint())) != null;
+            }
+
+            @Override public boolean importData(TransferSupport support) {
+                if (!canImport(support)) return false;
+                support.setDropAction(COPY);
+                return dropCommand(preview, support.getDropLocation().getDropPoint(), support.getTransferable());
+            }
+        });
+    }
+
+    private Properties dropCandidate(Transferable transferable, Key target) {
+        if (target == null || transferable == null || !transferable.isDataFlavorSupported(COMMAND_FLAVOR)) return null;
+        try {
+            if (!(transferable.getTransferData(COMMAND_FLAVOR) instanceof CommandDrag drag)
+                    || drag.source() != this || drag.layoutRevision() != layoutRevision) return null;
+            for (int i = 0; i < commands.size(); i++) {
+                Properties command = commands.get(i);
+                if (drag.id().equals(command.getProperty("id")) && canAssign(target, command)) return command;
+            }
+        } catch (IOException | UnsupportedFlavorException ignored) {
+            // An unreadable or foreign drag is not a command assignment.
         }
-        bindings.setProperty("G" + key.getG13KeyCode(), "q," + command.getProperty("id")); save();
+        return null;
+    }
+
+    boolean dropCommand(ImageMap preview, Point point, Transferable transferable) {
+        Key target = preview.keyAtComponent(point);
+        Properties command = dropCandidate(transferable, target);
+        if (command == null || !assignCommand(target, command)) return false;
+        if (preview.selectedKey() == target) setSelectedKey(target);
+        else preview.selectKey(target);
+        return true;
+    }
+
+    private static boolean joystickCommand(Properties command) {
+        return "joystick".equals(command.getProperty("action"));
+    }
+
+    private boolean canAssign(Key target, Properties command) {
+        return bindings != null && target != null && command != null && !command.containsKey("unsupported")
+                && (!joystickCommand(command) || (target.getG13KeyCode() >= 35 && target.getG13KeyCode() <= 39));
+    }
+
+    private void assignCommand(Properties command) {
+        if (key == null || bindings == null || command == null || command.containsKey("unsupported")) return;
+        if (!canAssign(key, command)) {
+            JOptionPane.showMessageDialog(this, "Assign a joystick command to a joystick direction or its press button.");
+            return;
+        }
+        assignCommand(key, command);
+    }
+
+    private boolean assignCommand(Key target, Properties command) {
+        // Save first so failed writes leave the preview and current bindings untouched.
+        Properties updated = (Properties) bindings.clone();
+        boolean absolute = joystickCommand(command) && target.getG13KeyCode() >= 36;
+        if (absolute) updated.setProperty("stick", "absolute");
+        updated.setProperty("G" + target.getG13KeyCode(), "q," + command.getProperty("id"));
+        try {
+            Configs.saveBindings(bank, updated);
+        } catch (IOException e) {
+            error(e);
+            return false;
+        }
+        bindings.putAll(updated);
+        if (absolute) {
+            loading = true;
+            joystick.setSelectedIndex(1);
+            loading = false;
+        }
+        firePropertyChange("bindingsSaved", false, true);
+        return true;
     }
     private void edit(boolean create) {
         if (!create && list.getSelectedValue() == null) return;

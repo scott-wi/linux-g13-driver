@@ -233,6 +233,57 @@ public class ProfileGuiTest {
         UiTheme.apply(false);
     }
 
+    static void checkCommandDrop(G13 gui, Properties command) throws Exception {
+        ImageMap map = find(gui, ImageMap.class);
+        KeybindPanel panel = find(gui, KeybindPanel.class);
+        JList<?> list = find(panel, JList.class);
+        JComboBox<?> layout = layoutBox(gui);
+        map.setSize(890, 690);
+
+        String id = command.getProperty("id");
+        String reference = "q," + id;
+        int index = -1;
+        for (int i = 0; i < list.getModel().getSize(); i++) {
+            if (id.equals(((Properties) list.getModel().getElementAt(i)).getProperty("id"))) index = i;
+        }
+        ProfileImportTest.check(index >= 0, "command missing from drag source list");
+        list.setSelectedIndex(index);
+        var drag = panel.commandTransfer();
+        ProfileImportTest.check(drag != null && map.getTransferHandler() != null
+                && list.getTransferHandler().getSourceActions(list) == TransferHandler.COPY,
+                "command drag should be an installed copy-only transfer");
+        Properties original = Configs.loadBindings(0);
+        ProfileImportTest.check(original.getProperty("G0") != null && !reference.equals(original.getProperty("G0")),
+                "drop test must start with a different assignment");
+        Properties otherLayout = Configs.loadBindings(1);
+        ProfileImportTest.check(!panel.dropCommand(map, new Point(-20, -20), drag)
+                && original.equals(Configs.loadBindings(0)), "blank drop altered bindings");
+
+        Key target = Key.getKeyFor(0);
+        Rectangle center = target.getShape().getBounds();
+        Point point = map.imagePointToComponent(center.getCenterX(), center.getCenterY());
+        ProfileImportTest.check(!panel.dropCommand(map, point, new java.awt.datatransfer.StringSelection(id))
+                && !map.getTransferHandler().importData(new TransferHandler.TransferSupport(map, drag)),
+                "foreign or non-drop data was accepted");
+        int commandCount = CommandStore.load(Configs.getConfigDir()).size();
+        ProfileImportTest.check(panel.dropCommand(map, point, drag), "drop on resized preview failed");
+        Properties updated = Configs.loadBindings(0);
+        original.setProperty("G0", reference);
+        ProfileImportTest.check(updated.equals(original) && otherLayout.equals(Configs.loadBindings(1))
+                && CommandStore.load(Configs.getConfigDir()).size() == commandCount,
+                "drop changed more than the target key in the active layout");
+        ProfileImportTest.check(map.selectedKey() == target && panel.assignedCommand() != null
+                && id.equals(panel.assignedCommand().getProperty("id"))
+                && command.getProperty("name").equals(target.getMappedValue()),
+                "drop did not update target selection and preview label");
+
+        layout.setSelectedIndex(1);
+        ProfileImportTest.check(!panel.dropCommand(map, point, drag)
+                && otherLayout.equals(Configs.loadBindings(1)), "stale drag altered another layout");
+        layout.setSelectedIndex(0);
+        ProfileImportTest.check(!panel.dropCommand(map, point, drag), "stale drag survived switching back");
+    }
+
     static void checkHardwareHighlights(ImageMap map, Path output) throws Exception {
         map.setSize(1100, 900);
         map.clearHardwareState();
@@ -674,6 +725,9 @@ public class ProfileGuiTest {
                 BufferedImage dark = render(gui, darkPath);
                 ProfileImportTest.check(light.getRGB(1, 1) != dark.getRGB(1, 1), "dark mode did not change the application surface");
                 checkHardwareHighlights(imageMap, Path.of(args[0]).resolveSibling("g13-hardware-pressed.png"));
+                editorLayout.setSelectedIndex(0);
+                checkCommandDrop(gui, CommandStore.load(Configs.getConfigDir()).stream()
+                        .filter(p -> "c,42,17".equals(p.getProperty("action"))).findFirst().orElseThrow());
                 checkHardwareLayouts(gui);
                 checkPreviewDoubleClick(gui);
                 checkSidebarResize(gui);

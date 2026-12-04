@@ -70,11 +70,7 @@ public class ImageMap extends JComponent {
             }
 
             @Override public void mouseClicked(MouseEvent event) {
-                Key next = keyAt(event.getPoint());
-                if (next == selected) return;
-                selected = next;
-                repaint();
-                fireSelected();
+                selectKey(keyAt(event.getPoint()));
             }
         };
         addMouseListener(mouse);
@@ -146,6 +142,13 @@ public class ImageMap extends JComponent {
 
     Key keyAtComponent(Point point) { return keyAt(point); }
     Key selectedKey() { return selected; }
+
+    void selectKey(Key key) {
+        if (selected == key) return;
+        selected = key;
+        repaint();
+        fireSelected();
+    }
 
     @Override public String getToolTipText(MouseEvent event) {
         Key key = keyAt(event.getPoint());
