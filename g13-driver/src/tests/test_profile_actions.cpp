@@ -240,6 +240,18 @@ int main(int argc, char** argv) {
         device.actions[0]->set(1); device.actions[0]->set(0);
         device.actions[1]->set(1); device.actions[1]->set(0);
         assert(contains(50, 1) && contains(50, 0));
+        { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); }
+        device.actions[0]->set(1); // edit an actively held reusable chord
+        std::ofstream(root + "/commands/shared.properties") << "name=Edited\naction=c,97,17\n";
+        device.loadBindings();
+        assert(contains(42, 0) && contains(50, 0));
+        device.actions[0]->set(1);
+        assert(contains(97, 1) && contains(17, 1) && !contains(17, 0));
+        std::ofstream(root + "/persistent-profile") << id << '\n';
+        device.last_profile_scan = 0;
+        device.check_for_config_update();
+        assert(device.profile_directory == dir && contains(97, 0) && contains(17, 0));
+        std::ofstream(root + "/persistent-profile") << "default\n";
     }
     {
         auto count = [](int code, int value) {
@@ -264,6 +276,7 @@ int main(int argc, char** argv) {
         assert(count(52, 1) > stopped); held.set(0);
     }
     {
+        { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); }
         ChordAction chord({42, 17});
         chord.set(1);
         assert(contains(42, 1) && contains(17, 1));

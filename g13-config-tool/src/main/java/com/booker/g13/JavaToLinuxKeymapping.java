@@ -137,6 +137,8 @@ public class JavaToLinuxKeymapping {
             new KeyMapping("Insert", 110, KeyEvent.VK_INSERT),
             new KeyMapping("Del", 111, KeyEvent.VK_DELETE),
             new KeyMapping("Pause", 119, KeyEvent.VK_PAUSE),
+            new KeyMapping("L Super", 125, KeyEvent.VK_WINDOWS, KeyEvent.KEY_LOCATION_LEFT),
+            new KeyMapping("R Super", 126, KeyEvent.VK_WINDOWS, KeyEvent.KEY_LOCATION_RIGHT),
             new KeyMapping("Media — Mute", 113, -1),
             new KeyMapping("Media — Volume down", 114, -1),
             new KeyMapping("Media — Volume up", 115, -1),
