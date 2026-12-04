@@ -78,6 +78,7 @@ release's GUI on PATH, so tray launches use the matching GUI.
 | --- | --- | --- |
 | Releases and current/previous links | `/usr/local/lib/linux-g13-driver/` | `$XDG_DATA_HOME/linux-g13-driver/` (default `~/.local/share/linux-g13-driver/`) |
 | Command links | `/usr/local/bin/` | `~/.local/bin/` |
+| Application menu | `/usr/local/share/applications/linux-g13-driver.desktop` | `$XDG_DATA_HOME/applications/linux-g13-driver.desktop` |
 | User service | `/etc/systemd/user/g13.service` | `$XDG_CONFIG_HOME/systemd/user/g13.service` (default `~/.config/systemd/user/g13.service`) |
 | Device rules | `/etc/udev/rules.d/99-g13.rules` | Same system rule, installed separately |
 | Bindings/macros | Existing per-user configuration | Existing per-user configuration |
@@ -89,6 +90,16 @@ Debian/Ubuntu, Arch, and openSUSE fresh-install/upgrade validation remains open
 in issues [#3](https://github.com/scott-wi/linux-g13-driver/issues/3),
 [#4](https://github.com/scott-wi/linux-g13-driver/issues/4), and
 [#5](https://github.com/scott-wi/linux-g13-driver/issues/5).
+Both installation scopes add **G13 Configuration** to the KDE Plasma and GNOME
+application menus, using a standard Desktop Entry in the Settings category and
+the desktop theme's gaming-device icon. The entry opens the installed GUI through
+`current`, so it follows upgrades and rollback without relying on the desktop's
+PATH. User installs honor `XDG_DATA_HOME` (default `~/.local/share`). Staged
+installs place the entry under DESTDIR without refreshing the live desktop.
+Conflicting custom menu entries follow the same `--replace-legacy` backup rules
+as command launchers and the service. An already open configuration window must
+be closed and reopened to use an updated GUI.
+
 These are standalone local releases, not distro-owned RPM/DEB packages. See the
 [Filesystem Hierarchy Standard](https://www.debian.org/doc/packaging-manuals/fhs/fhs-3.0.html)
 and [systemd unit search paths](https://github.com/systemd/systemd/blob/main/man/systemd.unit.xml).

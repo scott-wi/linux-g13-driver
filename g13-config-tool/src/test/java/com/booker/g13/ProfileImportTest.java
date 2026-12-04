@@ -12,6 +12,68 @@ public class ProfileImportTest {
         try (var input = Files.newInputStream(path)) { result.load(input); }
         return result;
     }
+    static void checkCopy(ProfileStore store, ProfileStore.Profile source, byte[] legacy) throws IOException {
+        Path original = store.directory(source);
+        Files.write(original.resolve("profile-icon.png"), new byte[] {1, 2, 3});
+        Properties textMacro = new Properties();
+        textMacro.setProperty("type", "text");
+        textMacro.setProperty("text", "Hello\n");
+        textMacro.setProperty("characterDelay", "25");
+        textMacro.setProperty("sequence", TextMacroCodec.sequence("Hello\n", 25));
+        ProfileStore.write(original.resolve("macro-199.properties"), textMacro);
+        var copied = store.copy(source, "  My   copy  ");
+        Path target = store.directory(copied);
+        check(copied.name().equals("My copy") && !copied.id().equals(source.id()), "copy name or identity is incorrect");
+        check(copied.applications().equals(source.applications()) && copied.icon() != null, "copy lost details or icon");
+        for (int i = 0; i < 4; i++)
+            check(Files.mismatch(original.resolve("bindings-" + i + ".properties"),
+                    target.resolve("bindings-" + i + ".properties")) == -1, "copy changed layout " + i);
+        for (int i = 0; i < 200; i++)
+            check(Files.mismatch(original.resolve("macro-" + i + ".properties"),
+                    target.resolve("macro-" + i + ".properties")) == -1, "copy changed macro " + i);
+        check(Files.mismatch(original.resolve("profile-icon.png"), target.resolve("profile-icon.png")) == -1,
+                "copy changed icon");
+        Properties expected = readProperties(original.resolve("profile.properties"));
+        expected.setProperty("name", "My copy");
+        check(expected.equals(readProperties(target.resolve("profile.properties"))), "copy lost metadata");
+        check(store.defaultProfile().id().equals(source.id())
+                && store.persistentProfile().orElseThrow().id().equals(source.id()), "copy changed selection rules");
+        var duplicate = store.copy(source, "my copy");
+        check(duplicate.name().equals("my copy (2)"), "copy did not resolve a name collision");
+        Files.writeString(target.resolve("macro-199.properties"), "name=Changed\n");
+        store.update(copied, "Independent", "other-game", null);
+        store.delete(copied);
+        check(readProperties(original.resolve("macro-199.properties")).equals(textMacro)
+                && store.find(source.id()).name().equals(source.name()), "editing or deleting copy changed source");
+
+        Path root = store.directory(ProfileStore.DEFAULT);
+        Files.writeString(root.resolve("driver-state"), "runtime data");
+        var legacyCopy = store.copy(ProfileStore.DEFAULT, "Legacy copy");
+        Path legacyTarget = store.directory(legacyCopy);
+        check(Arrays.equals(legacy, Files.readAllBytes(legacyTarget.resolve("bindings-0.properties"))),
+                "copy changed existing legacy bindings");
+        check(Files.isRegularFile(legacyTarget.resolve("bindings-3.properties"))
+                && Files.isRegularFile(legacyTarget.resolve("macro-199.properties")), "sparse legacy copy is incomplete");
+        check(!Files.exists(root.resolve("bindings-3.properties")) && !Files.exists(root.resolve("macro-199.properties")),
+                "copy filled in source legacy files");
+        check(!Files.exists(legacyTarget.resolve("profiles")) && !Files.exists(legacyTarget.resolve("driver-state"))
+                && !Files.exists(legacyTarget.resolve("default-profile"))
+                && !Files.exists(legacyTarget.resolve("persistent-profile")), "copy included non-profile data");
+        int count = store.list().size();
+        try { store.copy(source, " "); throw new AssertionError("blank copy name accepted"); }
+        catch (IllegalArgumentException expectedError) { }
+        Path missing = original.resolve("bindings-3.properties");
+        byte[] bank = Files.readAllBytes(missing);
+        Files.delete(missing);
+        try { store.copy(source, "Broken copy"); throw new AssertionError("incomplete profile copied"); }
+        catch (IOException expectedError) { }
+        Files.write(missing, bank);
+        check(store.list().size() == count, "failed copy exposed a partial profile");
+        try (var files = Files.list(root.resolve("profiles"))) {
+            check(files.noneMatch(file -> file.getFileName().toString().startsWith(".copy-")), "copy left staging files");
+        }
+    }
+
     static Path fixture;
     static String export(String macros, String assignments) {
         return "<profiles xmlns='http://www.logitech.com/Cassandra/2010.7/Profile'><profile name='Test game' guid='source-id'>"
@@ -116,6 +178,7 @@ public class ProfileImportTest {
         check(store.defaultProfile().id().equals(saved.id()), "default selection round trip");
         store.setPersistent(saved);
         check(store.persistentProfile().orElseThrow().id().equals(saved.id()), "persistent selection round trip");
+        checkCopy(store, saved, previous);
         Properties metadata = new Properties();
         try (var in = Files.newInputStream(store.directory(saved).resolve("profile.properties"))) { metadata.load(in); }
         check("C:\\Games\\game.exe".equals(metadata.getProperty("windows.target.0")), "lost Windows reference");

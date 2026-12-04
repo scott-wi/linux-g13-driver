@@ -39,6 +39,7 @@ test_update_rollback() {
     run_deploy install
     run_deploy install
     [[ ! -e $root/previous ]]
+    assert_contains "$stage$XDG_DATA_HOME/applications/linux-g13-driver.desktop" 'Exec="'"$XDG_DATA_HOME"'/linux-g13-driver/current/bin/g13-gui"'
     first=$release
     make_release g13-test-two
     run_deploy install
@@ -49,6 +50,7 @@ test_update_rollback() {
     run_deploy rollback
     assert_eq "$(readlink "$root/current")" releases/g13-test-one
     assert_eq "$(readlink "$root/previous")" releases/g13-test-two
+    assert_contains "$stage$XDG_DATA_HOME/applications/linux-g13-driver.desktop" 'Name=G13 Configuration'
     run_deploy status
     assert_contains "$base/output" g13-test-one
     "$root/current/bin/g13-release" status --destdir "$stage" > "$base/output"
@@ -77,6 +79,13 @@ test_system_layout() {
     assert_contains "$stage/etc/systemd/user/g13.service" 'ExecStart="/usr/local/lib/linux-g13-driver/current/bin/linux-g13-driver"'
     assert_eq "$(readlink "$stage/usr/local/bin/g13-gui")" /usr/local/lib/linux-g13-driver/current/bin/g13-gui
     [[ -f $stage/etc/udev/rules.d/99-g13.rules ]]
+    desktop=$stage/usr/local/share/applications/linux-g13-driver.desktop
+    assert_contains "$desktop" 'Exec="/usr/local/lib/linux-g13-driver/current/bin/g13-gui"'
+    assert_contains "$desktop" 'Type=Application'
+    assert_contains "$desktop" 'Icon=input-gaming'
+    assert_contains "$desktop" 'Terminal=false'
+    assert_contains "$desktop" 'Categories=Settings;HardwareSettings;'
+    assert_eq "$(stat -c '%a' "$desktop")" 644
     [[ ! -e $base/runtime-command ]]
 }
 
@@ -119,6 +128,30 @@ test_legacy_migration() {
     printf 'another driver\n' > "$binary"
     expect_failure install --replace-legacy
     assert_eq "$(cat "$binary.g13-before-release")" 'old driver'
+}
+
+test_desktop_migration_and_quoting() {
+    desktop=$stage$XDG_DATA_HOME/applications/linux-g13-driver.desktop
+    mkdir -p "$(dirname "$desktop")"
+    printf 'custom menu entry\n' > "$desktop"
+    expect_failure install
+    assert_eq "$(cat "$desktop")" 'custom menu entry'
+    [[ ! -e $root/current ]]
+    run_deploy install --replace-legacy
+    assert_eq "$(cat "$desktop.g13-before-release")" 'custom menu entry'
+    run_deploy install
+    assert_contains "$desktop" 'Name=G13 Configuration'
+    # Check both Desktop Entry escaping layers, with no shell evaluation.
+    stage=$base/quoted-stage
+    export XDG_DATA_HOME="$HOME/quote\" dollar\$ tick\` slash\\ percent% data"
+    root=$stage$XDG_DATA_HOME/linux-g13-driver
+    run_deploy install
+    desktop=$stage$XDG_DATA_HOME/applications/linux-g13-driver.desktop
+    assert_contains "$desktop" 'quote\\" dollar\\$ tick\\` slash\\\\ percent%% data/linux-g13-driver/current/bin/g13-gui"'
+    assert_not_contains "$desktop" "$stage"
+    export XDG_DATA_HOME="$HOME/invalid=data"
+    expect_failure install
+    assert_contains "$base/output" 'cannot contain an equals sign'
 }
 
 test_platform_and_inventory() {
@@ -176,7 +209,7 @@ test_runtime_preflight() {
 }
 
 tests=(test_update_rollback test_corruption_and_metadata test_system_layout test_input_debug_flag
-    test_user_layout_and_launchers test_legacy_migration test_platform_and_inventory
+    test_user_layout_and_launchers test_legacy_migration test_desktop_migration_and_quoting test_platform_and_inventory
     test_history_symlinks_and_permissions test_hardware_and_staging_guards test_runtime_preflight)
 if (($# == 0)); then
     for test in "${tests[@]}"; do
