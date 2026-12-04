@@ -38,6 +38,7 @@ private:
     time_t last_profile_scan = 0;
     std::string profile_directory;
     std::string active_profile_id = "default";
+    bool bindings_loaded = false;
     std::string layout_event;
     bool hardware_pressed[G13_NUM_KEYS] = {};
     long long press_events[G13_NUM_KEYS] = {};

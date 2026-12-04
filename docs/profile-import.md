@@ -7,11 +7,16 @@ Build and deploy both the driver and GUI from this version. Format 3 is a breaki
 3. Review the assignment count and warnings. Cancel makes no configuration changes.
 4. Import saves a separate named profile and opens it for editing. Duplicate names receive a suffix; previous profiles are preserved.
 5. Optionally edit its name and choose an icon. To enable automatic selection, start the program, click **Choose running application…**, search by name or path, and select **Use executable**. Windows `.exe` programs running under Wine/Proton appear first; **Refresh** updates the list. You can also enter a Linux executable name or paste a Windows/Unix executable path, including a double-quoted path with spaces. Paths are reduced to their executable basename.
-6. Open a profile's three-dot menu and choose **Set Default** for the fallback when no configured application is running. Enable or disable **Persistent profile** in the selected profile's details, or toggle **Set Persistent** in its three-dot menu, to keep that profile selected regardless of running applications. The menu can also delete named profiles; the existing-bindings profile is protected.
+6. **Automatic profile selection** above the list enables running-application matching. Turn it off to use the default profile without matching running processes. This setting is global and survives GUI/driver restarts.
+7. Open a profile's three-dot menu and choose **Set Default** for the fallback when no configured application is running. Enable or disable **Persistent profile** in the selected profile's details, or toggle **Set Persistent** in its three-dot menu, to keep that profile selected regardless of running applications. The menu can also delete named profiles; the existing-bindings profile is protected.
 
 To duplicate a profile, open its three-dot menu and choose **Copy…**. Enter the new name in the dialog; Cancel leaves the profiles unchanged. The copy opens for editing with independent layouts, macros, icon, and application settings. Duplicate names receive a suffix. Copying also works for the existing-bindings profile and leaves default/persistent selections unchanged.
 
 Imported M1–M3 layouts receive explicit switch assignments on the physical M keys. Choose a layout above the keypad to edit it. Any control can switch to M1, M2, or M3, and the M keys can be reassigned like other controls. **Choose…** under Pass through includes keyboard keys, mouse buttons, media controls, and common system keys.
+
+The Device status names the driver-reported active profile. A persistent request remains Pending until fresh driver feedback reports that profile loaded. No heartbeat for five seconds shows unavailable/stale and clears held-button feedback. Use the matching driver version: older versions without heartbeat fields cannot confirm activation. A load acknowledgement does not validate physical key output.
+
+The driver-confirmed active profile has an **IN USE** badge, accent stripe, and tinted row in the profile list in both themes. The editing selection is labeled **Editing** independently, so editing another profile does not hide which profile is in use. Failed loading or stale/unavailable driver feedback clears the active highlight. This applies equally to Persistent, automatic matching, and Default fallback.
 
 Selecting a profile in the left list changes which profile is being edited; it does not change the driver's selection rule. Stop macro recording before changing the editing profile. The driver re-evaluates rules once per second and retains the current M1–M3 layout when the active profile changes. Use **Save details** after editing the name or executable.
 
@@ -68,3 +73,5 @@ bash g13-driver/src/tests/test_profiles.sh "$PWD/example-profiles"
 ```
 
 The path above is a placeholder for your own exports; no personal export corpus is included in the repository. The command reports results for the files you supply and does not import them into your live configuration. These are parser/conversion checks, not hardware validation. Folder import and true foreground-window selection remain future work; the converter and storage APIs are independent of the file chooser for that purpose. See [the issue audit](issue-audit.md) for outstanding validation, including text playback and joystick transitions.
+
+See [application selection](application-selection.md) for the foreground-detection scope and remaining desktop validation.

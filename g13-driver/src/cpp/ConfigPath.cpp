@@ -168,6 +168,14 @@ std::string ConfigPath::getSelectedProfileId() {
     std::string persistent = read_marker(root, "persistent-profile");
     if (!persistent.empty()) return persistent;
 
+    std::ifstream automatic(root + "/automatic-selection");
+    std::string enabled;
+    std::getline(automatic, enabled);
+    if (enabled == "disabled") {
+        std::string fallback = read_marker(root, "default-profile");
+        return fallback.empty() ? "default" : fallback;
+    }
+
     std::vector<ProfileRule> profiles;
     std::filesystem::path profile_root = root + "/profiles";
     std::error_code error;

@@ -126,6 +126,7 @@ void G13::check_for_config_update() {
             loadBindings();
             return;
         }
+        publish_state(); // Heartbeat also confirms an idle device is still serviced.
     }
     std::string filename = profile_directory + "/bindings-" + std::to_string(bindings) + ".properties";
     
@@ -145,7 +146,10 @@ void G13::publish_state() {
     if (!state.is_open()) return;
     state << "profile=" << active_profile_id << '\n'
           << "layout=" << bindings << '\n'
-          << "layout-event=" << layout_event << '\n';
+          << "layout-event=" << layout_event << '\n'
+          << "bindings-loaded=" << (bindings_loaded ? "true" : "false") << '\n'
+          << "updated-at=" << std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::system_clock::now().time_since_epoch()).count() << '\n';
     state << "pressed=";
     bool separator = false;
     for (int key = 0; key < G13_NUM_KEYS; ++key) if (hardware_pressed[key]) {
@@ -324,6 +328,7 @@ void G13::parse_bindings_from_stream(std::istream& stream) {
 }
 
 void G13::loadBindings() {
+    bindings_loaded = false;
     // Snapshot the directory so the bank and all referenced macros come from one profile.
     profile_directory = ConfigPath::getActiveProfileDir();
     const std::string directory_name = profile_directory.substr(profile_directory.find_last_of('/') + 1);
@@ -400,6 +405,7 @@ G20=p,k.50
             // Now parse what we just wrote
             std::stringstream ss(default_bindings);
             parse_bindings_from_stream(ss);
+            bindings_loaded = true;
         } else {
             syslog(LOG_ERR, "Could not create config file: %s", filename.c_str());
         }
@@ -407,6 +413,7 @@ G20=p,k.50
     else {
         syslog(LOG_INFO, "Loading config file: %s", filename.c_str());
         parse_bindings_from_stream(file);
+        bindings_loaded = !file.bad();
         file.close();
     }
     publish_state();

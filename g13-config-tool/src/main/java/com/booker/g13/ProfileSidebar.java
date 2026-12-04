@@ -30,11 +30,13 @@ public final class ProfileSidebar extends JPanel {
     };
     private final JTextField profileName = new JTextField();
     private final JTextField application = new JTextField();
+    private final JCheckBox automatic = new JCheckBox("Automatic profile selection");
     private final JCheckBox persistent = new JCheckBox("Persistent profile");
     private final JCheckBox darkMode = new JCheckBox("Dark mode", UiTheme.isDark());
     private final Map<Path, ImageIcon> icons = new HashMap<>();
     private boolean refreshing;
     private String pressedMenuProfile;
+    private String activeProfileId;
 
     public ProfileSidebar(ProfileStore store, Listener listener) {
         this.store = store;
@@ -48,10 +50,22 @@ public final class ProfileSidebar extends JPanel {
         JPanel heading = new JPanel(new BorderLayout(8, 0));
         heading.add(title, BorderLayout.WEST);
         heading.add(darkMode, BorderLayout.EAST);
-        add(heading, BorderLayout.NORTH);
+        JPanel header = new JPanel(new BorderLayout(0, 8));
+        header.add(heading, BorderLayout.NORTH);
+        automatic.setToolTipText("Match running applications; when disabled, use Default. Persistent always overrides both.");
+        header.add(automatic, BorderLayout.SOUTH);
+        add(header, BorderLayout.NORTH);
+        automatic.addActionListener(event -> {
+            try { store.setAutomaticSelectionEnabled(automatic.isSelected()); }
+            catch (IOException error) {
+                automatic.setSelected(!automatic.isSelected());
+                listener.error(error);
+            }
+        });
 
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setFixedCellHeight(72);
+        list.setToolTipText("");
         list.setCellRenderer(new ProfileRenderer());
         list.addListSelectionListener(event -> {
             if (!event.getValueIsAdjusting() && !refreshing && list.getSelectedValue() != null) {
@@ -130,6 +144,7 @@ public final class ProfileSidebar extends JPanel {
     public void refresh(ProfileStore.Profile selection) {
         refreshing = true;
         try {
+            automatic.setSelected(store.automaticSelectionEnabled());
             String selectedId = selection == null ? null : selection.id();
             model.clear();
             ProfileStore.Profile selected = null;
@@ -148,6 +163,13 @@ public final class ProfileSidebar extends JPanel {
     }
 
     public ProfileStore.Profile selected() { return list.getSelectedValue(); }
+
+    /** Driver-confirmed activity is independent of the profile selected for editing. */
+    void setActiveProfile(String profileId) {
+        if (java.util.Objects.equals(activeProfileId, profileId)) return;
+        activeProfileId = profileId;
+        list.repaint();
+    }
 
     private void showDetails(ProfileStore.Profile profile) {
         if (profile == null) return;
@@ -292,6 +314,9 @@ public final class ProfileSidebar extends JPanel {
     private final class ProfileRenderer extends JPanel implements ListCellRenderer<ProfileStore.Profile> {
         private final JLabel content = new JLabel();
         private final JLabel menu = new JLabel("⋮", SwingConstants.CENTER);
+        private final JLabel activeBadge = new JLabel("IN USE");
+        private final JPanel trailing = new JPanel(new BorderLayout(4, 0));
+        private final JPanel badgeHolder = new JPanel(new GridBagLayout());
 
         ProfileRenderer() {
             super(new BorderLayout(8, 0));
@@ -300,7 +325,15 @@ public final class ProfileSidebar extends JPanel {
             menu.setPreferredSize(new Dimension(32, 48));
             menu.setToolTipText("Profile actions");
             add(content, BorderLayout.CENTER);
-            add(menu, BorderLayout.EAST);
+            activeBadge.setFont(activeBadge.getFont().deriveFont(Font.BOLD, 10f));
+            activeBadge.setBorder(BorderFactory.createEmptyBorder(4, 5, 4, 5));
+            activeBadge.setOpaque(true);
+            trailing.setOpaque(false);
+            badgeHolder.setOpaque(false);
+            badgeHolder.add(activeBadge);
+            trailing.add(badgeHolder, BorderLayout.WEST);
+            trailing.add(menu, BorderLayout.EAST);
+            add(trailing, BorderLayout.EAST);
         }
 
         @Override public Component getListCellRendererComponent(JList<? extends ProfileStore.Profile> owner,
@@ -311,11 +344,31 @@ public final class ProfileSidebar extends JPanel {
                         profile.applications().isEmpty() ? "No application" : profile.applications().get(0);
                 if (store.persistentProfile().map(candidate -> candidate.id().equals(profile.id())).orElse(false)) state = "Persistent";
             } catch (IOException error) { state = "Configuration error"; }
-            String detail = selected ? html(state) : "<span style='color:" + UiTheme.mutedHex() + "'>" + html(state) + "</span>";
-            content.setText("<html><b>" + html(profile.name()) + "</b><br>" + detail + "</html>");
+            boolean active = profile.id().equals(activeProfileId);
+            if (selected) state = "Editing · " + state;
+            activeBadge.setVisible(active);
+            activeBadge.setBackground(UiTheme.accent());
+            activeBadge.setForeground(UiTheme.isDark() ? new Color(0x10243D) : Color.WHITE);
+            setBorder(BorderFactory.createCompoundBorder(
+                    active ? BorderFactory.createMatteBorder(0, 4, 0, 0, UiTheme.accent())
+                            : BorderFactory.createEmptyBorder(0, 4, 0, 0),
+                    BorderFactory.createEmptyBorder(8, 4, 8, 4)));
+            // Keep both lines within the row even when the active badge takes space.
+            int textWidth = Math.max(0, owner.getWidth() - 20 - 48 - 10 - 8 - trailing.getPreferredSize().width);
+            String name = ImageMap.elide(profile.name(), content.getFontMetrics(content.getFont().deriveFont(Font.BOLD)), textWidth);
+            String fittedState = ImageMap.elide(state, content.getFontMetrics(content.getFont()), textWidth);
+            String detail = selected ? html(fittedState) : "<span style='color:" + UiTheme.mutedHex() + "'>" + html(fittedState) + "</span>";
+            content.setText("<html><b>" + html(name) + "</b><br>" + detail + "</html>");
+            setToolTipText(profile.name() + (active ? " · In use" : "") + " · " + state);
             content.setIcon(loadIcon(profile));
             content.setIconTextGap(10);
             Color background = selected ? owner.getSelectionBackground() : owner.getBackground();
+            if (active && !selected) {
+                Color accent = UiTheme.accent();
+                background = new Color((background.getRed() * 9 + accent.getRed()) / 10,
+                        (background.getGreen() * 9 + accent.getGreen()) / 10,
+                        (background.getBlue() * 9 + accent.getBlue()) / 10);
+            }
             Color foreground = selected ? owner.getSelectionForeground() : owner.getForeground();
             setBackground(background);
             content.setForeground(foreground);
@@ -323,6 +376,8 @@ public final class ProfileSidebar extends JPanel {
             setOpaque(true);
             setSize(Math.max(1, owner.getWidth()), owner.getFixedCellHeight());
             doLayout();
+            trailing.doLayout();
+            badgeHolder.doLayout();
             return this;
         }
 
