@@ -527,6 +527,8 @@ public class ProfileGuiTest {
                 ProfileSidebar sidebar = find(gui, ProfileSidebar.class);
                 JList<?> selector = find(sidebar, JList.class);
                 selector.setSelectedValue(saved, true);
+                ProfileImportTest.check(button(sidebar, "Choose running application…") != null,
+                        "running application picker is missing");
                 JTextField profileName = textField(sidebar, "Example game");
                 profileName.setText("Renamed example");
                 button(sidebar, "Save details").doClick();

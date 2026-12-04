@@ -133,7 +133,30 @@ public class ProfileImportTest {
     static void fails(String xml, String reason) throws IOException {
         try { read(xml); throw new AssertionError(reason); } catch (IOException expected) { }
     }
+    static void checkRunningApplications(Path proc) throws Exception {
+        Files.createDirectories(proc.resolve("123"));
+        Files.createSymbolicLink(proc.resolve("123/exe"), Path.of("/usr/bin/wine64-preloader"));
+        Files.writeString(proc.resolve("123/cmdline"),
+                "wine64\0\"C:\\Program Files\\Example\\GAME.EXE\"\0--option\0");
+        Files.createDirectories(proc.resolve("124"));
+        Files.writeString(proc.resolve("124/cmdline"), "/steam/compatdata/pfx/drive_c/Game/game.exe\0");
+        Files.createDirectories(proc.resolve("125"));
+        Files.createSymbolicLink(proc.resolve("125/exe"), Path.of("/games/native-game"));
+        Files.writeString(proc.resolve("125/cmdline"), "/games/native-game\0--argument\0");
+        Files.createDirectories(proc.resolve("126")); // exited/unreadable process
+        Files.createDirectories(proc.resolve("not-a-pid"));
+        Files.writeString(proc.resolve("not-a-pid/cmdline"), "ignore.exe\0");
+        var apps = RunningApplications.scan(proc);
+        check(apps.size() == 2 && apps.get(0).windows()
+                && apps.get(0).executable().equalsIgnoreCase("game.exe")
+                && apps.get(1).executable().equals("native-game"),
+                "picker must deduplicate Windows names, hide loaders/arguments, and retain Linux programs");
+        check(ProfileStore.normalizeApplication(" \"C:\\Program Files\\Game\\Game.EXE\" ").equals("Game.EXE"),
+                "quoted Windows paths must normalize to an executable basename");
+    }
+
     public static void main(String[] args) throws Exception {
+        checkRunningApplications(Path.of(args[0]).resolve("picker-proc"));
         Path temp = Path.of(args[0]);
         fixture = temp.resolve("fixture.xml");
         String key = "<macro guid='key' name='Forward'><keystroke><key value='W'/></keystroke></macro>";

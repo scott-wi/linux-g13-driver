@@ -71,6 +71,27 @@ int main(int argc, char** argv) {
     std::filesystem::create_symlink("/games/native-game", proc + "/124/exe");
     assert(ConfigPath::getSelectedProfileId() == alphabetical_id); // native executable link is detected
     std::filesystem::remove_all(proc + "/124");
+    std::ofstream(alphabetical_dir + "/profile.properties") << "name=Aardvark\napplication.0=game.exe\n";
+    std::filesystem::create_directories(proc + "/125");
+    {
+        std::ofstream command(proc + "/125/cmdline", std::ios::binary);
+        for (const std::string token : {"/usr/bin/wine64-preloader", "\"C:\\Program Files\\Game\\GAME.EXE\"", "--option"})
+            command.write(token.c_str(), token.size() + 1);
+    }
+    assert(ConfigPath::getSelectedProfileId() == alphabetical_id); // quoted Wine path, spaces, case
+    std::ofstream(alphabetical_dir + "/profile.properties") << "name=Aardvark\napplication.0=GAME.EXE\n";
+    {
+        std::ofstream command(proc + "/125/cmdline", std::ios::binary);
+        const std::string token = "/steam/compatdata/pfx/drive_c/Game/game.exe";
+        command.write(token.c_str(), token.size() + 1);
+    }
+    assert(ConfigPath::getSelectedProfileId() == alphabetical_id); // Proton Unix path, reverse case
+    std::ofstream(alphabetical_dir + "/profile.properties") << "name=Aardvark\napplication.0=Game\n";
+    assert(ConfigPath::getSelectedProfileId() == "default"); // no partial Windows match
+    std::ofstream(alphabetical_dir + "/profile.properties") << "name=Aardvark\napplication.0=NATIVE-GAME\n";
+    std::filesystem::create_symlink("/games/native-game", proc + "/125/exe");
+    assert(ConfigPath::getSelectedProfileId() == "default"); // Linux names remain case-sensitive
+    std::filesystem::remove_all(proc + "/125");
     std::filesystem::remove_all(alphabetical_dir);
     std::filesystem::create_directories(proc + "/123");
     {

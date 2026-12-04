@@ -118,7 +118,7 @@ public final class LogitechProfileImporter {
             warnings.add("Lua scripts are not imported or executed."); break;
         }
         warnings.add("Only explicit active G13 assignments are imported. Missing assignments remain unassigned; M1–M3 switch layouts by default.");
-        if (!targets.isEmpty()) warnings.add("Windows executable paths are saved for reference; add the Linux executable in the profile sidebar.");
+        if (!targets.isEmpty()) warnings.add("Windows executable paths are saved for reference; use Choose running application in the profile sidebar for Linux or Wine/Proton programs.");
         List<Properties> commands = new ArrayList<>();
         Map<String, String> commandIds = new HashMap<>();
         for (var definition : definitions.entrySet()) {

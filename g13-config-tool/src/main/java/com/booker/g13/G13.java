@@ -320,7 +320,7 @@ public class G13 extends JPanel {
             String summary = result.name() + "\n" + result.importedAssignments()
                     + " assignments across M1–M3; " + result.commands().size() + " commands.\n\n"
                     + String.join("\n", result.warnings())
-                    + "\n\nImport as a separate profile? Add a Linux executable afterward for automatic selection.";
+                    + "\n\nImport as a separate profile? Choose a running Linux or Wine/Proton application afterward for automatic selection.";
             JTextArea preview = new JTextArea(summary, 18, 65);
             preview.setEditable(false);
             preview.setLineWrap(true);

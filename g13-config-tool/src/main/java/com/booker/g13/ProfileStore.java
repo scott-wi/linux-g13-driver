@@ -240,6 +240,8 @@ public final class ProfileStore {
 
     static String normalizeApplication(String value) {
         value = value == null ? "" : value.strip().replace('\\', '/');
+        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\""))
+            value = value.substring(1, value.length() - 1);
         int slash = value.lastIndexOf('/');
         if (slash >= 0) value = value.substring(slash + 1);
         if (!value.isEmpty() && !value.matches(APPLICATION))
