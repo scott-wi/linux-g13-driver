@@ -53,6 +53,7 @@ final class CommandEditor {
                 @Override public void focusLost(FocusEvent e) { stop(); }
             });
         }
+        boolean isCapturing() { return capturing; }
         private void stop() {
             capturing = false; pressed = KeyEvent.VK_UNDEFINED;
             setFocusTraversalKeysEnabled(true); setText("Press a key…");
@@ -81,15 +82,7 @@ final class CommandEditor {
         JComboBox<JavaToLinuxKeymapping.KeyMapping> key = new JComboBox<>(JavaToLinuxKeymapping.mappings().toArray(JavaToLinuxKeymapping.KeyMapping[]::new));
         key.setMaximumRowCount(18);
         if (action.startsWith("p,k.")) try { key.setSelectedItem(JavaToLinuxKeymapping.C_CODE_TO_DATA.get(Integer.parseInt(action.substring(4)))); } catch (IllegalArgumentException ignored) {}
-        DefaultListModel<JavaToLinuxKeymapping.KeyMapping> chordModel = new DefaultListModel<>();
-        for (var mapping : JavaToLinuxKeymapping.mappings()) chordModel.addElement(mapping);
-        JList<JavaToLinuxKeymapping.KeyMapping> chord = new JList<>(chordModel);
-        chord.setVisibleRowCount(12);
-        if (action.startsWith("c,")) {
-            Set<Integer> codes = new HashSet<>();
-            for (String code : action.substring(2).split(",")) codes.add(Integer.parseInt(code));
-            for (int i = 0; i < chordModel.size(); i++) if (codes.contains(chordModel.get(i).linuxCode())) chord.addSelectionInterval(i, i);
-        }
+        ChordEditorPanel chord = new ChordEditorPanel(action);
         JComboBox<String> bank = new JComboBox<>(new String[]{"M1", "M2", "M3"});
         if (action.startsWith("b,")) bank.setSelectedIndex(Integer.parseInt(action.substring(2)));
         MacroEditorPanel macro = new MacroEditorPanel(); macro.editDraft(draft);
@@ -111,7 +104,7 @@ final class CommandEditor {
         keyControls.add(key, BorderLayout.NORTH); keyControls.add(capture, BorderLayout.CENTER);
         keyControls.add(new JLabel("Capture one key; use Key combination for shortcuts."), BorderLayout.SOUTH);
         JPanel keyCard = new JPanel(new BorderLayout()); keyCard.add(keyControls, BorderLayout.NORTH);
-        cards.add(keyCard, "0"); cards.add(new JScrollPane(chord), "1"); cards.add(macroCard, "2");
+        cards.add(keyCard, "0"); cards.add(chord, "1"); cards.add(macroCard, "2");
         JPanel bankCard = new JPanel(new BorderLayout()); bankCard.add(bank, BorderLayout.NORTH); cards.add(bankCard, "3");
         cards.add(new JLabel("Assign to the joystick directions or press button."), "4");
         JTextArea unsupported = new JTextArea("This Windows command is preserved but cannot run on this device. Choose another command type to replace its behavior.");
@@ -134,10 +127,7 @@ final class CommandEditor {
                 if (name.getText().isBlank()) throw new IllegalArgumentException("Enter a command name.");
                 switch (type.getSelectedIndex()) {
                     case 0 -> draft.setProperty("action", "p,k." + ((JavaToLinuxKeymapping.KeyMapping)key.getSelectedItem()).linuxCode());
-                    case 1 -> {
-                        if (chord.isSelectionEmpty()) throw new IllegalArgumentException("Select the keys in the combination (Ctrl-click for multiple keys).");
-                        draft.setProperty("action", "c," + chord.getSelectedValuesList().stream().map(v -> "" + v.linuxCode()).collect(java.util.stream.Collectors.joining(",")));
-                    }
+                    case 1 -> draft.setProperty("action", chord.action());
                     case 2 -> {
                         macro.commitDraft(); validateSequence(draft.getProperty("sequence", ""));
                         draft.setProperty("action", "s");

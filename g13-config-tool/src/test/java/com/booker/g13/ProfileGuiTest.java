@@ -380,6 +380,47 @@ public class ProfileGuiTest {
                 System.currentTimeMillis(), 0, point.x, point.y, count, false, button));
     }
 
+    static void checkChordEditing() throws Exception {
+        for (String action : new String[]{"c,42,17", "c,100,97,17", "c,17,42,30", "c,125,126", "c,700,17"}) {
+            Properties original = new Properties(); original.setProperty("name", "Imported chord"); original.setProperty("action", action);
+            var view = CommandEditor.build(original);
+            ProfileImportTest.check(action.equals(view.commit().get().getProperty("action")), "viewing chord changed keys or press order");
+        }
+        Properties original = new Properties(); original.setProperty("name", "Sprint"); original.setProperty("action", "c,42,17");
+        var view = CommandEditor.build(original);
+        var chord = find(view.panel(), ChordEditorPanel.class);
+        checkbox(chord, "L Shift").doClick(); checkbox(chord, "R Shift").doClick();
+        chord.capture.doClick();
+        chord.capture.processKeyEvent(new java.awt.event.KeyEvent(chord.capture, java.awt.event.KeyEvent.KEY_PRESSED, 0, 0,
+                java.awt.event.KeyEvent.VK_A, java.awt.event.KeyEvent.CHAR_UNDEFINED, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD));
+        boolean rejected = false;
+        try { view.commit().get(); } catch (IllegalArgumentException expected) { rejected = true; }
+        ProfileImportTest.check(rejected, "saved a chord while capturing");
+        chord.capture.processKeyEvent(new java.awt.event.KeyEvent(chord.capture, java.awt.event.KeyEvent.KEY_RELEASED, 0, 0,
+                java.awt.event.KeyEvent.VK_A, java.awt.event.KeyEvent.CHAR_UNDEFINED, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD));
+        Properties edited = view.commit().get();
+        ProfileImportTest.check("c,54,30".equals(edited.getProperty("action")), "chord edit lost right modifier or captured key");
+        ProfileImportTest.check("c,42,17".equals(original.getProperty("action")), "draft changed original chord");
+        Path first = Files.createTempDirectory("g13-chord-first-"), second = Files.createTempDirectory("g13-chord-second-");
+        try {
+            edited.setProperty("id", "chord"); CommandStore.save(first, edited);
+            Properties other = new Properties(); other.putAll(edited); other.setProperty("action", "c,97,17"); CommandStore.save(second, other);
+            ProfileImportTest.check("c,54,30".equals(CommandStore.load(first).get(0).getProperty("action")), "profile switch changed edited chord");
+            ProfileImportTest.check("c,97,17".equals(CommandStore.load(second).get(0).getProperty("action")), "chord leaked across profiles");
+        } finally { try (var paths = Files.walk(first)) { for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path); }
+            try (var paths = Files.walk(second)) { for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path); } }
+        chord.primary.setSelectedItem(JavaToLinuxKeymapping.C_CODE_TO_DATA.get(54));
+        rejected = false; try { view.commit().get(); } catch (IllegalArgumentException expected) { rejected = true; }
+        ProfileImportTest.check(rejected, "duplicate modifier and primary key accepted");
+        for (String invalid : new String[]{"c,42,42", "c,0,17", "c,768", "c,no", "c,"}) {
+            var bad = new ChordEditorPanel(invalid);
+            rejected = false; try { bad.action(); } catch (IllegalArgumentException expected) { rejected = true; }
+            ProfileImportTest.check(rejected, "invalid chord accepted: " + invalid);
+        }
+        combo(view.panel(), "Keyboard / mouse / media").setSelectedIndex(0);
+        ProfileImportTest.check(view.commit().get().getProperty("action").startsWith("p,k."), "deliberate replacement failed");
+    }
+
     static void checkSimpleKeyCapture() {
         Properties original = new Properties(); original.setProperty("name", "Capture test"); original.setProperty("action", "p,k.17");
         var view = CommandEditor.build(original);
@@ -549,6 +590,10 @@ public class ProfileGuiTest {
     public static void main(String[] args) throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             try {
+                checkChordEditing();
+                Properties chordPreview = new Properties(); chordPreview.setProperty("name", "Sprint"); chordPreview.setProperty("action", "c,42,17");
+                var chordView = CommandEditor.build(chordPreview); chordView.panel().setSize(700, 660);
+                render(chordView.panel(), Path.of(args[0]).resolveSibling("g13-chord-dialog.png"));
                 checkDropdownClicks();
                 UiTheme.apply(false);
                 Properties validState = new Properties();
