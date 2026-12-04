@@ -14,9 +14,9 @@ import java.util.HashMap;
 /** Read the active profile and M-layout published by the running driver. */
 final class DriverState {
     record Snapshot(String profileId, int layout, String layoutEvent, Set<Integer> pressedKeys,
-                    Map<Integer, Long> pressEvents) {
+                    Map<Integer, Long> pressEvents, long updatedAt, boolean bindingsLoaded) {
         Snapshot(String profileId, int layout, String layoutEvent) {
-            this(profileId, layout, layoutEvent, Set.of(), Map.of());
+            this(profileId, layout, layoutEvent, Set.of(), Map.of(), 0, false);
         }
         Snapshot {
             pressedKeys = Set.copyOf(pressedKeys);
@@ -32,16 +32,32 @@ final class DriverState {
     }
 
     static Optional<Snapshot> read() {
+        return load(path()).filter(snapshot -> fresh(snapshot, System.currentTimeMillis()));
+    }
+
+    static Optional<Snapshot> read(Path path, long now) {
+        return load(path).filter(snapshot -> fresh(snapshot, now));
+    }
+
+    private static Optional<Snapshot> load(Path path) {
         Properties state = new Properties();
-        try (InputStream input = Files.newInputStream(path())) { state.load(input); }
-        catch (IOException error) { return Optional.empty(); }
+        try (InputStream input = Files.newInputStream(path)) { state.load(input); }
+        catch (IOException | IllegalArgumentException error) { return Optional.empty(); }
         return parse(state);
+    }
+
+    // A timestamp must come from the live device loop, not a configuration write.
+    static boolean fresh(Snapshot snapshot, long now) {
+        return snapshot.updatedAt() > 0 && snapshot.updatedAt() <= now
+                && now - snapshot.updatedAt() <= 5000;
     }
 
     static Optional<Snapshot> parse(Properties state) {
         String profile = state.getProperty("profile", "").strip();
         try {
             int layout = Integer.parseInt(state.getProperty("layout", ""));
+            long updatedAt = Long.parseLong(state.getProperty("updated-at", "0"));
+            if (updatedAt < 0) return Optional.empty();
             Set<Integer> pressed = new HashSet<>();
             String rawPressed = state.getProperty("pressed", "").strip();
             if (!rawPressed.isEmpty()) for (String value : rawPressed.split(",")) {
@@ -61,7 +77,8 @@ final class DriverState {
                 }
             }
             if ((profile.equals("default") || profile.matches("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"))
-                    && layout >= 0 && layout <= 2) return Optional.of(new Snapshot(profile, layout, state.getProperty("layout-event", ""), pressed, events));
+                    && layout >= 0 && layout <= 2) return Optional.of(new Snapshot(profile, layout, state.getProperty("layout-event", ""), pressed, events, updatedAt,
+                            "true".equals(state.getProperty("bindings-loaded"))));
         } catch (NumberFormatException ignored) {}
         return Optional.empty();
     }

@@ -58,6 +58,16 @@ int main(int argc, char** argv) {
         command.write(value.c_str(), value.size() + 1);
     }
     assert(ConfigPath::getSelectedProfileId() == id); // running application wins
+    std::ofstream(root + "/automatic-selection") << "disabled\n";
+    assert(ConfigPath::getSelectedProfileId() == "default"); // disabled ignores running matches
+    std::ofstream(root + "/default-profile") << id << '\n';
+    assert(ConfigPath::getSelectedProfileId() == id); // disabled uses configured default
+    std::ofstream(root + "/persistent-profile") << "default\n";
+    assert(ConfigPath::getSelectedProfileId() == "default"); // manual override still wins
+    std::filesystem::remove(root + "/persistent-profile");
+    std::ofstream(root + "/default-profile") << "default\n";
+    std::ofstream(root + "/automatic-selection") << "enabled\n";
+    assert(ConfigPath::getSelectedProfileId() == id); // re-enable resumes matching
     std::string alphabetical_id = "00000000-0000-0000-0000-000000000001";
     std::string alphabetical_dir = root + "/profiles/" + alphabetical_id;
     std::filesystem::create_directories(alphabetical_dir);
@@ -116,6 +126,17 @@ int main(int argc, char** argv) {
             std::ifstream state(std::string(argv[1]) + "/g13-state.properties");
             std::string contents((std::istreambuf_iterator<char>(state)), std::istreambuf_iterator<char>());
             assert(contents.find("profile=" + id) != std::string::npos && contents.find("layout=0") != std::string::npos);
+        }
+        assert(device.bindings_loaded);
+        // Idle devices publish fresh status without changing hardware layout events.
+        std::ofstream(std::string(argv[1]) + "/g13-state.properties") << "stale\n";
+        device.last_profile_scan = 0;
+        device.check_for_config_update();
+        {
+            std::ifstream state(std::string(argv[1]) + "/g13-state.properties");
+            std::string contents((std::istreambuf_iterator<char>(state)), std::istreambuf_iterator<char>());
+            assert(contents.find("updated-at=") != std::string::npos);
+            assert(contents.find("bindings-loaded=true") != std::string::npos);
         }
         device.actions[0]->set(1);
         assert(contains(31, 1));
@@ -290,6 +311,18 @@ int main(int argc, char** argv) {
         assert(!device.hardware_pressed[36] && !device.hardware_pressed[37]);
         device.actions[1]->set(1);
         assert(!device.hardware_pressed[1]); // synthetic output does not masquerade as physical input
+    }
+    {
+        // An unwritable configuration path must never acknowledge loaded bindings.
+        std::string blocked = std::string(argv[1]) + "/blocked";
+        std::ofstream(blocked) << "not a directory\n";
+        setenv("XDG_CONFIG_HOME", blocked.c_str(), 1);
+        G13 device(nullptr);
+        device.loadBindings();
+        assert(!device.bindings_loaded);
+        std::ifstream state(std::string(argv[1]) + "/g13-state.properties");
+        std::string contents((std::istreambuf_iterator<char>(state)), std::istreambuf_iterator<char>());
+        assert(contents.find("bindings-loaded=false") != std::string::npos);
     }
     std::cout << "Native bank mapping, hardware input state, profile reload, chord lifetime and macro cancellation tests passed.\n";
 }

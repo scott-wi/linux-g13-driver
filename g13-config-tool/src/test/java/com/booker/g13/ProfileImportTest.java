@@ -252,6 +252,11 @@ public class ProfileImportTest {
         check(saved.name().equals("Renamed game"), "profile rename not saved");
         try { store.update(duplicate, "Renamed game", "", null); throw new AssertionError("duplicate profile name accepted"); }
         catch (IllegalArgumentException expected) { }
+        check(store.automaticSelectionEnabled(), "automatic selection default changed");
+        store.setAutomaticSelectionEnabled(false);
+        check(!store.automaticSelectionEnabled(), "disabled automatic selection did not persist");
+        store.setAutomaticSelectionEnabled(true);
+        check(store.automaticSelectionEnabled(), "automatic selection did not resume");
         store.setDefault(saved);
         check(store.defaultProfile().id().equals(saved.id()), "default selection round trip");
         store.setPersistent(saved);

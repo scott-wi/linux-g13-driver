@@ -96,6 +96,24 @@ public final class ProfileStore {
     public void setPersistent(Profile profile) throws IOException { writeMarker("persistent-profile", profile.id()); }
     public void clearPersistent() throws IOException { Files.deleteIfExists(root.resolve("persistent-profile")); }
 
+    /** Missing setting preserves the existing running-process selection behavior. */
+    public boolean automaticSelectionEnabled() throws IOException {
+        Path setting = root.resolve("automatic-selection");
+        if (!Files.exists(setting)) return true;
+        try (var reader = Files.newBufferedReader(setting)) {
+            return !"disabled".equals(reader.readLine());
+        }
+    }
+
+    public void setAutomaticSelectionEnabled(boolean enabled) throws IOException {
+        Files.createDirectories(root);
+        Path temp = Files.createTempFile(root, ".automatic-", ".tmp");
+        try {
+            Files.writeString(temp, enabled ? "enabled\n" : "disabled\n");
+            moveAtomically(temp, root.resolve("automatic-selection"));
+        } finally { Files.deleteIfExists(temp); }
+    }
+
     public Profile create(String requestedName) throws IOException {
         String name = uniqueName(normalizeName(requestedName));
         Profile profile = new Profile(UUID.randomUUID().toString(), name, null, List.of());

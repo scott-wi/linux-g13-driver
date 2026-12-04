@@ -262,6 +262,82 @@ public class ProfileGuiTest {
         map.clearHardwareState();
     }
 
+    static boolean hasLabel(Container parent, String text) {
+        for (Component child : parent.getComponents()) {
+            if (child instanceof JLabel label && label.getText() != null && label.getText().contains(text)) return true;
+            if (child instanceof Container container && hasLabel(container, text)) return true;
+        }
+        return false;
+    }
+
+    static boolean visibleLabel(Container parent, String text) {
+        for (Component child : parent.getComponents()) {
+            if (!child.isVisible()) continue;
+            if (child instanceof JLabel label && text.equals(label.getText())) return true;
+            if (child instanceof Container container && visibleLabel(container, text)) return true;
+        }
+        return false;
+    }
+
+    @SuppressWarnings("unchecked")
+    static void checkActiveRow(ProfileSidebar sidebar, String activeId) {
+        JList<ProfileStore.Profile> profiles = (JList<ProfileStore.Profile>) find(sidebar, JList.class);
+        for (int i = 0; i < profiles.getModel().getSize(); i++) {
+            var profile = profiles.getModel().getElementAt(i);
+            // Swing reuses the same renderer for active, editing, and ordinary rows.
+            for (boolean selected : new boolean[] {true, false}) {
+                Container cell = (Container) profiles.getCellRenderer().getListCellRendererComponent(
+                        profiles, profile, i, selected, false);
+                boolean active = profile.id().equals(activeId);
+                if (active) {
+                    JLabel badge = null;
+                    for (Component c : ((Container) cell.getComponent(1)).getComponents())
+                        if (c instanceof Container holder) for (Component nested : holder.getComponents())
+                            if (nested instanceof JLabel label && "IN USE".equals(label.getText())) badge = label;
+                    ProfileImportTest.check(badge != null && badge.getWidth() >= badge.getPreferredSize().width
+                            && badge.getHeight() >= badge.getPreferredSize().height, "active badge has no usable painted area");
+                }
+                ProfileImportTest.check(visibleLabel(cell, "IN USE") == active,
+                        "active badge disagrees with driver for " + profile.id());
+                ProfileImportTest.check(!selected || cell.getBackground().equals(profiles.getSelectionBackground()),
+                        "active highlight hid the editing selection");
+                ProfileImportTest.check(!active || selected || !cell.getBackground().equals(profiles.getBackground()),
+                        "active row has no background highlight");
+            }
+        }
+    }
+
+    static void checkActiveProfiles(G13 gui, ProfileStore store, ProfileStore.Profile profile) throws Exception {
+        ProfileSidebar sidebar = find(gui, ProfileSidebar.class);
+        String editing = sidebar.selected().id();
+        for (boolean dark : new boolean[] {false, true}) {
+            UiTheme.apply(dark);
+            SwingUtilities.updateComponentTreeUI(gui);
+            store.setPersistent(profile);
+            gui.applyDriverState(new DriverState.Snapshot(profile.id(), 2, "active", Set.of(), Map.of(), 20000, true));
+            checkActiveRow(sidebar, profile.id()); // Persistent
+            store.clearPersistent();
+            gui.applyDriverState(new DriverState.Snapshot(profile.id(), 2, "active", Set.of(), Map.of(), 21000, true));
+            checkActiveRow(sidebar, profile.id()); // Automatic selection, no Persistent marker
+            store.setDefault(store.find("default"));
+            gui.applyDriverState(new DriverState.Snapshot("default", 2, "active", Set.of(), Map.of(), 22000, true));
+            checkActiveRow(sidebar, "default"); // Default fallback while editing a different profile
+            sidebar.refresh(profile);
+            checkActiveRow(sidebar, "default"); // Refresh must preserve confirmed activity
+            ProfileImportTest.check(sidebar.selected().id().equals(editing), "active feedback changed the editing profile");
+            gui.applyDriverState(new DriverState.Snapshot(profile.id(), 2, "active", Set.of(), Map.of(), 23000, false));
+            checkActiveRow(sidebar, null); // A failed request is not active
+            gui.applyDriverState(new DriverState.Snapshot("default", 2, "active", Set.of(), Map.of(), 24000, true));
+            gui.clearDriverState();
+            checkActiveRow(sidebar, null); // Stale/disconnected feedback clears activity
+        }
+        UiTheme.apply(false);
+        SwingUtilities.updateComponentTreeUI(gui);
+        store.setDefault(profile);
+        // Leave a confirmed profile different from the editing selection for the preview.
+        gui.applyDriverState(new DriverState.Snapshot("default", 2, "active", Set.of(), Map.of(), 25000, true));
+    }
+
     static void checkHardwareLayouts(G13 gui) throws Exception {
         ImageMap map = find(gui, ImageMap.class);
         KeybindPanel editor = find(gui, KeybindPanel.class);
@@ -480,6 +556,22 @@ public class ProfileGuiTest {
                 validState.setProperty("layout", "2");
                 ProfileImportTest.check(DriverState.parse(validState).orElseThrow().layout() == 2,
                         "valid driver layout state was not accepted");
+                ProfileImportTest.check(!DriverState.fresh(DriverState.parse(validState).orElseThrow(), 10000),
+                        "legacy state was treated as live activation confirmation");
+                validState.setProperty("updated-at", "10000");
+                validState.setProperty("bindings-loaded", "true");
+                var liveState = DriverState.parse(validState).orElseThrow();
+                ProfileImportTest.check(DriverState.fresh(liveState, 15000) && liveState.bindingsLoaded()
+                        && !DriverState.fresh(liveState, 15001) && !DriverState.fresh(liveState, 9999),
+                        "heartbeat expiry/future timestamp validation failed");
+                Path stateFile = Files.createTempFile("g13-heartbeat-", ".properties");
+                try {
+                    try (var output = Files.newOutputStream(stateFile)) { validState.store(output, null); }
+                    ProfileImportTest.check(DriverState.read(stateFile, 10001).isPresent()
+                            && DriverState.read(stateFile, 15001).isEmpty(), "stale driver file was accepted");
+                    Files.writeString(stateFile, "profile=" + (char) 92 + "uZZZZ\n");
+                    ProfileImportTest.check(DriverState.read(stateFile, 10001).isEmpty(), "malformed driver properties were accepted");
+                } finally { Files.deleteIfExists(stateFile); }
                 validState.setProperty("layout-event", "12345");
                 ProfileImportTest.check("12345".equals(DriverState.parse(validState).orElseThrow().layoutEvent()),
                         "driver layout event was not parsed");
@@ -582,6 +674,13 @@ public class ProfileGuiTest {
                 ProfileImportTest.check("Renamed shared command".equals(Key.getKeyFor(0).getMappedValue()) && "Renamed shared command".equals(Key.getKeyFor(2).getMappedValue()), "shared rename did not update both labels");
                 ProfileImportTest.check(button(sidebar, "New…") != null && button(sidebar, "Import…") != null,
                         "new and import actions are not below the profile list");
+                JCheckBox automatic = checkbox(sidebar, "Automatic profile selection");
+                ProfileImportTest.check(automatic != null && automatic.isSelected(), "automatic selection control missing");
+                automatic.doClick();
+                sidebar.refresh(saved);
+                ProfileImportTest.check(!automatic.isSelected() && !store.automaticSelectionEnabled(),
+                        "automatic selection toggle did not persist across refresh");
+                automatic.doClick();
                 JCheckBox persistentDetails = checkbox(sidebar, "Persistent profile");
                 ProfileImportTest.check(persistentDetails != null,
                         "persistent profile control is missing from profile details");
@@ -599,6 +698,14 @@ public class ProfileGuiTest {
                         "persistent profile details control failed to enable persistence");
                 ProfileImportTest.check(((JCheckBoxMenuItem) menuItem(sidebar.profileMenu(saved), "Set Persistent")).isSelected(),
                         "persistent menu did not reflect the details control");
+                gui.applyDriverState(new DriverState.Snapshot("default", 2, "pending", Set.of(), Map.of(), 10000, true));
+                ProfileImportTest.check(hasLabel(gui, "Pending: " + saved.name()), "request was shown as confirmed before driver activation");
+                gui.applyDriverState(new DriverState.Snapshot(saved.id(), 2, "confirmed", Set.of(), Map.of(), 10000, true));
+                ProfileImportTest.check(hasLabel(gui, "Active: " + saved.name()) && !hasLabel(gui, "Pending:"),
+                        "driver-confirmed profile did not clear pending status");
+                gui.applyDriverState(new DriverState.Snapshot(saved.id(), 2, "failed", Set.of(), Map.of(), 10000, false));
+                ProfileImportTest.check(hasLabel(gui, "Profile load failed:") && hasLabel(gui, "Pending:"),
+                        "failed binding load was presented as confirmed activation");
                 persistentDetails.doClick();
                 ProfileImportTest.check(store.persistentProfile().isEmpty(),
                         "persistent profile details control failed to disable persistence");
@@ -661,6 +768,7 @@ public class ProfileGuiTest {
                         java.awt.event.MouseEvent.MOUSE_MOVED, 0, 0, hover.x, hover.y, 0, false));
                 ProfileImportTest.check(tooltip.contains("A very long macro name") && tooltip.contains("G1</b>"),
                         "hover description lost the full binding or physical key name");
+                checkActiveProfiles(gui, store, saved);
                 gui.setSize(gui.getPreferredSize());
                 ProfileImportTest.check(checkDropdownUis(gui) == 2, "main form dropdown coverage changed");
                 BufferedImage light = render(gui, Path.of(args[0]));

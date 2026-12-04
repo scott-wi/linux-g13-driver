@@ -111,11 +111,14 @@ public class G13 extends JPanel {
         // --- UI Assembly ---
 		final JPanel p = new JPanel(new BorderLayout());
 		p.setBorder(UiTheme.sectionBorder("G13 Keypad"));
-		JPanel layoutBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-		layoutBar.add(new JLabel("Editing layout"));
-		layoutBar.add(layoutSelector);
-		activeLayout.setToolTipText("The M layout currently selected on the physical G13");
-		layoutBar.add(activeLayout);
+        JPanel layoutBar = new JPanel(new BorderLayout(8, 0));
+        JPanel layoutControls = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        layoutControls.add(new JLabel("Editing layout"));
+        layoutControls.add(layoutSelector);
+        layoutBar.add(layoutControls, BorderLayout.WEST);
+        activeLayout.setMinimumSize(new Dimension(0, activeLayout.getPreferredSize().height));
+        activeLayout.setToolTipText("The profile and M layout reported by the physical G13");
+        layoutBar.add(activeLayout, BorderLayout.CENTER);
 		layoutSelector.addActionListener(event -> {
 			if (!changingLayout) mapBindings(layoutSelector.getSelectedIndex());
 		});
@@ -273,27 +276,51 @@ public class G13 extends JPanel {
 	private void refreshDriverState() {
 		var state = DriverState.read();
 		if (state.isEmpty()) {
-			activeLayout.setText("Device: unavailable");
-            lastDriverState = null;
-            g13Label.clearHardwareState();
+            clearDriverState();
 			return;
 		}
         applyDriverState(state.get());
     }
 
+    void clearDriverState() {
+        activeLayout.setText("Device: unavailable or stale");
+        activeLayout.setToolTipText("No fresh device heartbeat. Run the matching driver version to confirm activation.");
+        lastDriverState = null;
+        g13Label.clearHardwareState();
+        profileSidebar.setActiveProfile(null);
+    }
+
     // Driven by the background timer, independent of window or keyboard focus.
     void applyDriverState(DriverState.Snapshot snapshot) {
+        profileSidebar.setActiveProfile(snapshot.bindingsLoaded() ? snapshot.profileId() : null);
         g13Label.setHardwareState(snapshot.pressedKeys(), snapshot.pressEvents(), System.nanoTime());
         boolean layoutChanged = lastDriverState == null || snapshot.layout() != lastDriverState.layout()
                 || !snapshot.layoutEvent().equals(lastDriverState.layoutEvent());
+        boolean statusChanged = layoutChanged || snapshot.updatedAt() != lastDriverState.updatedAt()
+                || !snapshot.profileId().equals(lastDriverState.profileId())
+                || snapshot.bindingsLoaded() != lastDriverState.bindingsLoaded();
         lastDriverState = snapshot;
         if (layoutChanged && layoutSelector.getSelectedIndex() != snapshot.layout()) {
             Key selected = g13Label.selectedKey();
             mapBindings(snapshot.layout());
             keybindPanel.setSelectedKey(selected);
         }
-		String profile = snapshot.profileId().equals(editingProfile.id()) ? "active" : "another profile";
-		activeLayout.setText("Device: M" + (snapshot.layout() + 1) + " · " + profile);
+        // Profile metadata is unchanged between identical 50 ms input polls.
+        // Re-read it on a new device heartbeat so selection requests are reflected too.
+        if (!statusChanged) return;
+        try {
+            var active = profileStore.find(snapshot.profileId());
+            String name = active.id().equals(snapshot.profileId()) ? active.name() : snapshot.profileId();
+            String status = snapshot.bindingsLoaded() ? "Active: " + name : "Profile load failed: " + name;
+            var requested = profileStore.persistentProfile();
+            if (requested.isPresent() && (!snapshot.bindingsLoaded()
+                    || !requested.get().id().equals(snapshot.profileId())))
+                status += " · Pending: " + requested.get().name();
+            activeLayout.setText("Device: M" + (snapshot.layout() + 1) + " · " + status);
+            activeLayout.setToolTipText(activeLayout.getText() + ". Selecting a profile in the list only edits it.");
+        } catch (IOException error) {
+            activeLayout.setText("Device: profile status unavailable");
+        }
 	}
 
     private void selectProfile(ProfileStore.Profile profile) {
