@@ -18,7 +18,8 @@ public class KeybindPanel extends JPanel {
     private int bank;
     private Key key;
     private boolean loading;
-    java.util.function.Function<Properties, Properties> commandEditor = original -> CommandEditor.show(this, original);
+    private boolean quickAssignment;
+    java.util.function.Function<Properties, Properties> commandEditor = original -> CommandEditor.show(this, original, quickAssignment);
     public KeybindPanel() {
         super(new BorderLayout(8, 10)); setBorder(UiTheme.sectionBorder("Commands"));
         JPanel settings = new JPanel(new GridLayout(0, 1, 6, 6));
@@ -89,7 +90,8 @@ public class KeybindPanel extends JPanel {
         setSelectedKey(selected);
         if (selected == null) return;
         Properties command = assignedCommand();
-        edit(command, command == null);
+        quickAssignment = true;
+        try { edit(command, command == null); } finally { quickAssignment = false; }
     }
     JPopupMenu associationMenu(Properties command) {
         JPopupMenu menu = new JPopupMenu();

@@ -54,8 +54,8 @@ public class JavaToLinuxKeymapping {
             new KeyMapping("I", 23, KeyEvent.VK_I),
             new KeyMapping("O", 24, KeyEvent.VK_O),
             new KeyMapping("P", 25, KeyEvent.VK_P),
-            new KeyMapping("[", 26, KeyEvent.VK_BRACELEFT),
-            new KeyMapping("]", 27, KeyEvent.VK_BRACERIGHT),
+            new KeyMapping("[", 26, KeyEvent.VK_OPEN_BRACKET),
+            new KeyMapping("]", 27, KeyEvent.VK_CLOSE_BRACKET),
             new KeyMapping("Enter", 28, KeyEvent.VK_ENTER),
             new KeyMapping("L CTRL", 29, KeyEvent.VK_CONTROL, KeyEvent.KEY_LOCATION_LEFT),
             new KeyMapping("A", 30, KeyEvent.VK_A),
@@ -102,7 +102,7 @@ public class JavaToLinuxKeymapping {
             new KeyMapping("NumPad 7", 71, KeyEvent.VK_NUMPAD7),
             new KeyMapping("NumPad 8", 72, KeyEvent.VK_NUMPAD8),
             new KeyMapping("NumPad 9", 73, KeyEvent.VK_NUMPAD9),
-            new KeyMapping("NumPad -", 74, KeyEvent.VK_MINUS),
+            new KeyMapping("NumPad -", 74, KeyEvent.VK_MINUS, KeyEvent.KEY_LOCATION_NUMPAD),
             new KeyMapping("NumPad 4", 75, KeyEvent.VK_NUMPAD4),
             new KeyMapping("NumPad 5", 76, KeyEvent.VK_NUMPAD5),
             new KeyMapping("NumPad 6", 77, KeyEvent.VK_NUMPAD6),
@@ -110,17 +110,22 @@ public class JavaToLinuxKeymapping {
             new KeyMapping("NumPad 1", 79, KeyEvent.VK_NUMPAD1),
             new KeyMapping("NumPad 2", 80, KeyEvent.VK_NUMPAD2),
             new KeyMapping("NumPad 3", 81, KeyEvent.VK_NUMPAD3),
-            new KeyMapping("Numpad Ins", 82, KeyEvent.VK_INSERT),
-            new KeyMapping("Numpad Del", 83, KeyEvent.VK_DELETE),
+            new KeyMapping("Numpad Ins", 82, KeyEvent.VK_INSERT, KeyEvent.KEY_LOCATION_NUMPAD),
+            new KeyMapping("Numpad Del", 83, KeyEvent.VK_DELETE, KeyEvent.KEY_LOCATION_NUMPAD),
             new KeyMapping("F11", 87, KeyEvent.VK_F11),
             new KeyMapping("F12", 88, KeyEvent.VK_F12),
-            new KeyMapping("F13", 89, KeyEvent.VK_F13),
-            new KeyMapping("F14", 90, KeyEvent.VK_F14),
-            new KeyMapping("F15", 91, KeyEvent.VK_F15),
-            new KeyMapping("F16", 92, KeyEvent.VK_F16),
-            new KeyMapping("F17", 93, KeyEvent.VK_F17),
-            new KeyMapping("F18", 94, KeyEvent.VK_F18),
-            new KeyMapping("F19", 95, KeyEvent.VK_F19),
+            new KeyMapping("F13", 183, KeyEvent.VK_F13),
+            new KeyMapping("F14", 184, KeyEvent.VK_F14),
+            new KeyMapping("F15", 185, KeyEvent.VK_F15),
+            new KeyMapping("F16", 186, KeyEvent.VK_F16),
+            new KeyMapping("F17", 187, KeyEvent.VK_F17),
+            new KeyMapping("F18", 188, KeyEvent.VK_F18),
+            new KeyMapping("F19", 189, KeyEvent.VK_F19),
+            new KeyMapping("F20", 190, KeyEvent.VK_F20),
+            new KeyMapping("F21", 191, KeyEvent.VK_F21),
+            new KeyMapping("F22", 192, KeyEvent.VK_F22),
+            new KeyMapping("F23", 193, KeyEvent.VK_F23),
+            new KeyMapping("F24", 194, KeyEvent.VK_F24),
             new KeyMapping("R Enter", 96, KeyEvent.VK_ENTER, KeyEvent.KEY_LOCATION_NUMPAD),
             new KeyMapping("R Ctrl", 97, KeyEvent.VK_CONTROL, KeyEvent.KEY_LOCATION_RIGHT),
             new KeyMapping("/", 98, KeyEvent.VK_SLASH, KeyEvent.KEY_LOCATION_NUMPAD),
@@ -210,18 +215,39 @@ public class JavaToLinuxKeymapping {
      * @return The corresponding Linux keycode, or 0 if no mapping is found.
      */
     public static int keyEventToCCode(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.VK_ALT_GRAPH) return 100;
+        if (event.getKeyCode() == KeyEvent.VK_META)
+            return event.getKeyLocation() == KeyEvent.KEY_LOCATION_RIGHT ? 126 : 125;
+        if (event.getKeyLocation() == KeyEvent.KEY_LOCATION_NUMPAD) {
+            int keypad = switch (event.getKeyCode()) {
+                case KeyEvent.VK_NUMPAD0, KeyEvent.VK_INSERT -> 82;
+                case KeyEvent.VK_DECIMAL, KeyEvent.VK_DELETE -> 83;
+                case KeyEvent.VK_SUBTRACT -> 74;
+                case KeyEvent.VK_ADD -> 78;
+                case KeyEvent.VK_DIVIDE -> 98;
+                case KeyEvent.VK_HOME -> 71;
+                case KeyEvent.VK_UP -> 72;
+                case KeyEvent.VK_PAGE_UP -> 73;
+                case KeyEvent.VK_LEFT -> 75;
+                case KeyEvent.VK_CLEAR -> 76;
+                case KeyEvent.VK_RIGHT -> 77;
+                case KeyEvent.VK_END -> 79;
+                case KeyEvent.VK_DOWN -> 80;
+                case KeyEvent.VK_PAGE_DOWN -> 81;
+                default -> -1;
+            };
+            if (keypad >= 0) return keypad;
+        }
         List<KeyMapping> candidates = JAVA_CODE_TO_DATA.get(event.getKeyCode());
         if (candidates == null) {
             System.err.println("JavaToLinuxKeyMapping: Unknown java event code: " + event);
             return 0; // Return a safe default value.
         }
 
-        // Find the specific mapping by filtering on the key's location.
-        return candidates.stream()
-                .filter(mapping -> mapping.javaLocation() == event.getKeyLocation() || mapping.javaLocation() == KeyEvent.KEY_LOCATION_UNKNOWN)
-                .findFirst()
-                .map(KeyMapping::linuxCode)
-                .orElse(candidates.get(0).linuxCode()); // Fallback to the first candidate if no location-specific one is found.
+        // Prefer an exact location before a generic mapping (e.g. keypad Enter).
+        return candidates.stream().filter(mapping -> mapping.javaLocation() == event.getKeyLocation()).findFirst()
+                .orElseGet(() -> candidates.stream().filter(mapping -> mapping.javaLocation() == KeyEvent.KEY_LOCATION_UNKNOWN)
+                        .findFirst().orElse(candidates.get(0))).linuxCode();
     }
     
     /**

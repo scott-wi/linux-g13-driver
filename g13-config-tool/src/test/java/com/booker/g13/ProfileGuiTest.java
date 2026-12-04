@@ -380,26 +380,37 @@ public class ProfileGuiTest {
                 System.currentTimeMillis(), 0, point.x, point.y, count, false, button));
     }
 
+    static void captureEvent(KeypressCapture capture, int id, int code, int location) {
+        var event = new java.awt.event.KeyEvent(capture, id, 0, 0, code, java.awt.event.KeyEvent.CHAR_UNDEFINED, location);
+        capture.processKeyEvent(event);
+        ProfileImportTest.check(event.isConsumed(), "capture leaked a key into dialog actions");
+    }
+    static void captureKey(KeypressCapture capture, int code, int location) {
+        captureEvent(capture, java.awt.event.KeyEvent.KEY_PRESSED, code, location);
+        captureEvent(capture, java.awt.event.KeyEvent.KEY_RELEASED, code, location);
+    }
     static void checkChordEditing() throws Exception {
-        for (String action : new String[]{"c,42,17", "c,100,97,17", "c,17,42,30", "c,125,126", "c,700,17"}) {
+        for (String action : new String[]{"c,42,17", "c,100,97,17", "c,17,42,30", "c,125,126", "c,700,17", "p,k.700", "p,k.289", "p,k.272", "p,k.279", "p,k.164", "p,k.183", "p,k.194", "p,k.110", "p,k.89"}) {
             Properties original = new Properties(); original.setProperty("name", "Imported chord"); original.setProperty("action", action);
             var view = CommandEditor.build(original);
-            ProfileImportTest.check(action.equals(view.commit().get().getProperty("action")), "viewing chord changed keys or press order");
+            ProfileImportTest.check(action.equals(view.commit().get().getProperty("action")), "viewing binding changed keys or press order: " + action);
         }
         Properties original = new Properties(); original.setProperty("name", "Sprint"); original.setProperty("action", "c,42,17");
         var view = CommandEditor.build(original);
-        var chord = find(view.panel(), ChordEditorPanel.class);
-        checkbox(chord, "L Shift").doClick(); checkbox(chord, "R Shift").doClick();
-        chord.capture.doClick();
-        chord.capture.processKeyEvent(new java.awt.event.KeyEvent(chord.capture, java.awt.event.KeyEvent.KEY_PRESSED, 0, 0,
-                java.awt.event.KeyEvent.VK_A, java.awt.event.KeyEvent.CHAR_UNDEFINED, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD));
+        var capture = view.capture(); capture.start();
+        int press = java.awt.event.KeyEvent.KEY_PRESSED, release = java.awt.event.KeyEvent.KEY_RELEASED;
+        int standard = java.awt.event.KeyEvent.KEY_LOCATION_STANDARD, right = java.awt.event.KeyEvent.KEY_LOCATION_RIGHT;
+        captureEvent(capture, press, java.awt.event.KeyEvent.VK_A, standard);
+        captureEvent(capture, press, java.awt.event.KeyEvent.VK_SHIFT, right);
+        captureEvent(capture, press, java.awt.event.KeyEvent.VK_A, standard); // auto-repeat
         boolean rejected = false;
         try { view.commit().get(); } catch (IllegalArgumentException expected) { rejected = true; }
-        ProfileImportTest.check(rejected, "saved a chord while capturing");
-        chord.capture.processKeyEvent(new java.awt.event.KeyEvent(chord.capture, java.awt.event.KeyEvent.KEY_RELEASED, 0, 0,
-                java.awt.event.KeyEvent.VK_A, java.awt.event.KeyEvent.CHAR_UNDEFINED, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD));
+        ProfileImportTest.check(rejected, "saved a chord while keys were held");
+        captureEvent(capture, release, java.awt.event.KeyEvent.VK_A, standard);
+        ProfileImportTest.check(capture.isCapturing(), "capture ended before modifier release");
+        captureEvent(capture, release, java.awt.event.KeyEvent.VK_SHIFT, right);
         Properties edited = view.commit().get();
-        ProfileImportTest.check("c,54,30".equals(edited.getProperty("action")), "chord edit lost right modifier or captured key");
+        ProfileImportTest.check("c,54,30".equals(edited.getProperty("action")), "chord lost right modifier, order or deduplication");
         ProfileImportTest.check("c,42,17".equals(original.getProperty("action")), "draft changed original chord");
         Path first = Files.createTempDirectory("g13-chord-first-"), second = Files.createTempDirectory("g13-chord-second-");
         try {
@@ -409,22 +420,37 @@ public class ProfileGuiTest {
             ProfileImportTest.check("c,97,17".equals(CommandStore.load(second).get(0).getProperty("action")), "chord leaked across profiles");
         } finally { try (var paths = Files.walk(first)) { for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path); }
             try (var paths = Files.walk(second)) { for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path); } }
-        chord.primary.setSelectedItem(JavaToLinuxKeymapping.C_CODE_TO_DATA.get(54));
-        rejected = false; try { view.commit().get(); } catch (IllegalArgumentException expected) { rejected = true; }
-        ProfileImportTest.check(rejected, "duplicate modifier and primary key accepted");
         for (String invalid : new String[]{"c,42,42", "c,0,17", "c,768", "c,no", "c,"}) {
-            var bad = new ChordEditorPanel(invalid);
+            var bad = new KeypressCapture(invalid);
             rejected = false; try { bad.action(); } catch (IllegalArgumentException expected) { rejected = true; }
             ProfileImportTest.check(rejected, "invalid chord accepted: " + invalid);
+            bad.start(); captureKey(bad, java.awt.event.KeyEvent.VK_W, standard);
+            ProfileImportTest.check("p,k.17".equals(bad.action()), "invalid chord could not be replaced by capture");
         }
-        combo(view.panel(), "Keyboard / mouse / media").setSelectedIndex(0);
-        ProfileImportTest.check(view.commit().get().getProperty("action").startsWith("p,k."), "deliberate replacement failed");
+        combo(view.panel(), "Keypress").setSelectedIndex(1);
+        ProfileImportTest.check(view.commit().get().getProperty("action").equals("p,k.272"), "mouse replacement failed");
+        var special = find(view.panel(), SpecialKeyPanel.class);
+        combo(view.panel(), "Keypress").setSelectedIndex(2);
+        special.category.setSelectedItem("Function keys (F1–F24)");
+        for (int f = 13; f <= 24; f++) {
+            var key = JavaToLinuxKeymapping.C_CODE_TO_DATA.get(f + 170);
+            ProfileImportTest.check(key != null && key.name().equals("F" + f), "wrong extended function-key code");
+            special.key.setSelectedItem(key);
+            ProfileImportTest.check(("p,k." + (f + 170)).equals(view.commit().get().getProperty("action")), "special function key did not persist");
+        }
+        special.category.setSelectedItem("Navigation"); special.key.setSelectedItem(JavaToLinuxKeymapping.C_CODE_TO_DATA.get(110));
+        ProfileImportTest.check("p,k.110".equals(view.commit().get().getProperty("action")), "Insert missing from Special Key");
+        special.category.setSelectedItem("Media"); special.key.setSelectedItem(JavaToLinuxKeymapping.C_CODE_TO_DATA.get(164));
+        ProfileImportTest.check("p,k.164".equals(view.commit().get().getProperty("action")), "media key selection failed");
+        var invalidSpecial = new SpecialKeyPanel("p,k.768");
+        rejected = false; try { invalidSpecial.action(); } catch (IllegalArgumentException expected) { rejected = true; }
+        ProfileImportTest.check(rejected, "invalid special key silently changed to a valid default");
     }
 
     static void checkSimpleKeyCapture() {
         Properties original = new Properties(); original.setProperty("name", "Capture test"); original.setProperty("action", "p,k.17");
         var view = CommandEditor.build(original);
-        var capture = find(view.panel(), CommandEditor.KeyCaptureButton.class);
+        var capture = view.capture();
         int[][] cases = {
             {java.awt.event.KeyEvent.VK_A, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD, 30},
             {java.awt.event.KeyEvent.VK_TAB, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD, 15},
@@ -432,21 +458,55 @@ public class ProfileGuiTest {
             {java.awt.event.KeyEvent.VK_ESCAPE, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD, 1},
             {java.awt.event.KeyEvent.VK_SPACE, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD, 57},
             {java.awt.event.KeyEvent.VK_CONTROL, java.awt.event.KeyEvent.KEY_LOCATION_RIGHT, 97},
-            {java.awt.event.KeyEvent.VK_ENTER, java.awt.event.KeyEvent.KEY_LOCATION_NUMPAD, 96}
+            {java.awt.event.KeyEvent.VK_ENTER, java.awt.event.KeyEvent.KEY_LOCATION_NUMPAD, 96},
+            {java.awt.event.KeyEvent.VK_OPEN_BRACKET, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD, 26},
+            {java.awt.event.KeyEvent.VK_INSERT, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD, 110},
+            {java.awt.event.KeyEvent.VK_NUMPAD0, java.awt.event.KeyEvent.KEY_LOCATION_NUMPAD, 82},
+            {java.awt.event.KeyEvent.VK_DECIMAL, java.awt.event.KeyEvent.KEY_LOCATION_NUMPAD, 83},
+            {java.awt.event.KeyEvent.VK_END, java.awt.event.KeyEvent.KEY_LOCATION_NUMPAD, 79},
+            {java.awt.event.KeyEvent.VK_ALT_GRAPH, java.awt.event.KeyEvent.KEY_LOCATION_RIGHT, 100},
+            {java.awt.event.KeyEvent.VK_META, java.awt.event.KeyEvent.KEY_LOCATION_RIGHT, 126},
+            {java.awt.event.KeyEvent.VK_MINUS, java.awt.event.KeyEvent.KEY_LOCATION_NUMPAD, 74}
         };
         for (int[] test : cases) {
-            capture.doClick();
-            for (int id : new int[]{java.awt.event.KeyEvent.KEY_PRESSED, java.awt.event.KeyEvent.KEY_RELEASED}) {
-                var event = new java.awt.event.KeyEvent(capture, id, 0, 0, test[0], java.awt.event.KeyEvent.CHAR_UNDEFINED, test[1]);
-                capture.processKeyEvent(event);
-                ProfileImportTest.check(event.isConsumed(), "capture leaked a key into dialog actions");
-            }
+            capture.start(); captureKey(capture, test[0], test[1]);
             ProfileImportTest.check(("p,k." + test[2]).equals(view.commit().get().getProperty("action")), "captured wrong keyboard key");
             ProfileImportTest.check(capture.getFocusTraversalKeysEnabled(), "capture did not restore Tab navigation");
         }
-        capture.doClick(); capture.doClick();
-        ProfileImportTest.check("p,k.96".equals(view.commit().get().getProperty("action")), "cancelling capture changed the key");
-        ProfileImportTest.check("p,k.17".equals(original.getProperty("action")), "capturing modified the original command before Save");
+        capture.start(); capture.cancel();
+        ProfileImportTest.check("p,k.74".equals(view.commit().get().getProperty("action")), "cancelling capture changed the key");
+        ProfileImportTest.check("p,k.17".equals(original.getProperty("action")), "capturing modified original before Save");
+        var quick = CommandEditor.build(new Properties(), true);
+        Properties[] assigned = new Properties[1];
+        CommandEditor.beginQuickAssignment(quick, () -> assigned[0] = quick.commit().get());
+        ProfileImportTest.check(quick.capture().isCapturing(), "direct assignment needs an extra capture click");
+        quick.capture().doClick();
+        ProfileImportTest.check(quick.capture().isCapturing(), "clicking an already-listening capture stopped assignment");
+        captureKey(quick.capture(), java.awt.event.KeyEvent.VK_W, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD);
+        ProfileImportTest.check(assigned[0] != null && "p,k.17".equals(assigned[0].getProperty("action"))
+                && "W".equals(assigned[0].getProperty("name")), "direct assignment required Save or name entry");
+        assigned[0] = null;
+        CommandEditor.beginQuickAssignment(quick, () -> assigned[0] = quick.commit().get());
+        int press = java.awt.event.KeyEvent.KEY_PRESSED, release = java.awt.event.KeyEvent.KEY_RELEASED;
+        captureEvent(quick.capture(), press, java.awt.event.KeyEvent.VK_CONTROL, java.awt.event.KeyEvent.KEY_LOCATION_LEFT);
+        captureEvent(quick.capture(), press, java.awt.event.KeyEvent.VK_W, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD);
+        captureEvent(quick.capture(), release, java.awt.event.KeyEvent.VK_W, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD);
+        ProfileImportTest.check(assigned[0] == null, "assigned chord before every key was released");
+        captureEvent(quick.capture(), release, java.awt.event.KeyEvent.VK_CONTROL, java.awt.event.KeyEvent.KEY_LOCATION_LEFT);
+        ProfileImportTest.check("c,29,17".equals(assigned[0].getProperty("action")), "quick chord assignment failed");
+        assigned[0] = null; quick.capture().start();
+        captureEvent(quick.capture(), press, java.awt.event.KeyEvent.VK_A, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD);
+        for (var listener : quick.capture().getFocusListeners()) listener.focusLost(new java.awt.event.FocusEvent(quick.capture(), java.awt.event.FocusEvent.FOCUS_LOST));
+        ProfileImportTest.check(!quick.capture().isCapturing() && assigned[0] == null
+                && "c,29,17".equals(quick.capture().action()), "focus loss applied an incomplete gesture");
+        quick.capture().start();
+        captureEvent(quick.capture(), press, java.awt.event.KeyEvent.VK_W, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD);
+        captureEvent(quick.capture(), press, java.awt.event.KeyEvent.VK_HELP, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD);
+        captureEvent(quick.capture(), release, java.awt.event.KeyEvent.VK_W, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD);
+        captureEvent(quick.capture(), release, java.awt.event.KeyEvent.VK_HELP, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD);
+        ProfileImportTest.check(assigned[0] == null && quick.capture().isCapturing(), "unknown key saved a partial combination");
+        quick.capture().start(); combo(quick.panel(), "Keypress").setSelectedItem("Mouse");
+        ProfileImportTest.check(!quick.capture().isCapturing() && assigned[0] == null, "changing command type left capture active");
     }
 
     static void checkCommandAssociationEditing() throws Exception {
@@ -460,8 +520,11 @@ public class ProfileGuiTest {
             ProfileImportTest.check(!bank.containsKey("G0") && CommandStore.load(Configs.getConfigDir()).size() == count,
                     "cancelling a new command changed assignments or catalog");
             panel.commandEditor = original -> {
-                Properties edited = new Properties(); edited.putAll(original);
-                edited.setProperty("name", "Preview test command"); edited.setProperty("action", "p,k.17"); return edited;
+                var quick = CommandEditor.build(original, true);
+                Properties[] assigned = new Properties[1];
+                CommandEditor.beginQuickAssignment(quick, () -> assigned[0] = quick.commit().get());
+                captureKey(quick.capture(), java.awt.event.KeyEvent.VK_W, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD);
+                return assigned[0];
             };
             panel.editKeyCommand(Key.getKeyFor(0));
             String reference = Configs.loadBindings(2).getProperty("G0");
@@ -593,7 +656,14 @@ public class ProfileGuiTest {
                 checkChordEditing();
                 Properties chordPreview = new Properties(); chordPreview.setProperty("name", "Sprint"); chordPreview.setProperty("action", "c,42,17");
                 var chordView = CommandEditor.build(chordPreview); chordView.panel().setSize(700, 660);
+                chordView.panel().setSize(chordView.panel().getPreferredSize());
                 render(chordView.panel(), Path.of(args[0]).resolveSibling("g13-chord-dialog.png"));
+                var quickPreview = CommandEditor.build(new Properties(), true); quickPreview.capture().start();
+                quickPreview.panel().setSize(quickPreview.panel().getPreferredSize());
+                render(quickPreview.panel(), Path.of(args[0]).resolveSibling("g13-quick-keypress.png"));
+                combo(quickPreview.panel(), "Keypress").setSelectedItem("Special Key");
+                quickPreview.panel().setSize(quickPreview.panel().getPreferredSize());
+                render(quickPreview.panel(), Path.of(args[0]).resolveSibling("g13-special-key.png"));
                 checkDropdownClicks();
                 UiTheme.apply(false);
                 Properties validState = new Properties();
