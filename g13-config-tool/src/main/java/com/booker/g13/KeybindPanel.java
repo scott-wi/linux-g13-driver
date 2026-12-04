@@ -25,13 +25,7 @@ public class KeybindPanel extends JPanel {
         JButton color = new JButton("Screen color…"); settings.add(color); settings.add(joystick); settings.add(selectedKey);
         add(settings, BorderLayout.NORTH);
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        list.setCellRenderer(new DefaultListCellRenderer() {
-            @Override public Component getListCellRendererComponent(JList<?> l, Object value, int i, boolean selected, boolean focus) {
-                super.getListCellRendererComponent(l, value, i, selected, focus);
-                Properties p = (Properties)value; setText(p.getProperty("name", "Unnamed command") + (p.containsKey("unsupported") ? " (unsupported)" : ""));
-                setToolTipText(p.getProperty("unsupported", p.getProperty("name"))); return this;
-            }
-        });
+        list.setCellRenderer(new CommandListRenderer());
         list.addListSelectionListener(e -> assign.setEnabled(key != null && list.getSelectedValue() != null && !list.getSelectedValue().containsKey("unsupported")));
         list.addMouseListener(new MouseAdapter() {
             private void popup(MouseEvent e) {
