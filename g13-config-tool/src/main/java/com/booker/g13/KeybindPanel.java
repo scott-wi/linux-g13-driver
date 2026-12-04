@@ -18,6 +18,7 @@ public class KeybindPanel extends JPanel {
     private int bank;
     private Key key;
     private boolean loading;
+    java.util.function.Function<Properties, Properties> commandEditor = original -> CommandEditor.show(this, original);
     public KeybindPanel() {
         super(new BorderLayout(8, 10)); setBorder(UiTheme.sectionBorder("Commands"));
         JPanel settings = new JPanel(new GridLayout(0, 1, 6, 6));
@@ -32,23 +33,29 @@ public class KeybindPanel extends JPanel {
             }
         });
         list.addListSelectionListener(e -> assign.setEnabled(key != null && list.getSelectedValue() != null && !list.getSelectedValue().containsKey("unsupported")));
-        list.addMouseListener(new MouseAdapter() { @Override public void mouseClicked(MouseEvent e) { if (e.getClickCount() == 2 && list.locationToIndex(e.getPoint()) >= 0) edit(false); } });
+        list.addMouseListener(new MouseAdapter() {
+            private void popup(MouseEvent e) {
+                if (!e.isPopupTrigger()) return;
+                int index = list.locationToIndex(e.getPoint());
+                if (index < 0 || !list.getCellBounds(index, index).contains(e.getPoint())) return;
+                list.setSelectedIndex(index);
+                associationMenu(list.getSelectedValue()).show(list, e.getX(), e.getY());
+            }
+            @Override public void mousePressed(MouseEvent e) { popup(e); }
+            @Override public void mouseReleased(MouseEvent e) { popup(e); }
+            @Override public void mouseClicked(MouseEvent e) {
+                int index = list.locationToIndex(e.getPoint());
+                if (SwingUtilities.isLeftMouseButton(e) && e.getClickCount() == 2 && index >= 0
+                        && list.getCellBounds(index, index).contains(e.getPoint())) { list.setSelectedIndex(index); edit(false); }
+            }
+        });
         add(new JScrollPane(list), BorderLayout.CENTER);
         JPanel buttons = new JPanel(new GridLayout(0, 2, 6, 6));
         JButton create = new JButton("New command…"), edit = new JButton("Edit command…"), delete = new JButton("Delete command");
         buttons.add(create); buttons.add(edit); buttons.add(delete); buttons.add(new JLabel()); buttons.add(assign); buttons.add(unassign); add(buttons, BorderLayout.SOUTH);
         create.addActionListener(e -> edit(true)); edit.addActionListener(e -> edit(false)); delete.addActionListener(e -> delete());
-        assign.addActionListener(e -> {
-            if (key == null || list.getSelectedValue() == null) return;
-            if ("joystick".equals(list.getSelectedValue().getProperty("action"))) {
-                if (key.getG13KeyCode() < 35 || key.getG13KeyCode() > 39) {
-                    JOptionPane.showMessageDialog(this, "Assign a joystick command to a joystick direction or its press button."); return;
-                }
-                if (key.getG13KeyCode() >= 36) { bindings.setProperty("stick", "absolute"); loading = true; joystick.setSelectedIndex(1); loading = false; }
-            }
-            bindings.setProperty("G" + key.getG13KeyCode(), "q," + list.getSelectedValue().getProperty("id")); save();
-        });
-        unassign.addActionListener(e -> { if (key != null) { bindings.remove("G" + key.getG13KeyCode()); save(); } });
+        assign.addActionListener(e -> assignCommand(list.getSelectedValue()));
+        unassign.addActionListener(e -> unassignKey());
         joystick.addActionListener(e -> { if (!loading && bindings != null) { bindings.setProperty("stick", joystick.getSelectedIndex() == 1 ? "absolute" : "keys"); save(); } });
         color.addActionListener(e -> {
             if (bindings == null) return;
@@ -77,12 +84,52 @@ public class KeybindPanel extends JPanel {
         }
     }
     String commandName(String id) { for (int i = 0; i < commands.size(); i++) if (id.equals(commands.get(i).getProperty("id"))) return commands.get(i).getProperty("name"); return "Missing command"; }
+    Properties assignedCommand() {
+        if (key == null || bindings == null) return null;
+        String reference = bindings.getProperty("G" + key.getG13KeyCode(), "");
+        for (int i = 0; i < commands.size(); i++)
+            if (reference.equals("q," + commands.get(i).getProperty("id"))) return commands.get(i);
+        return null;
+    }
+    void editKeyCommand(Key selected) {
+        setSelectedKey(selected);
+        if (selected == null) return;
+        Properties command = assignedCommand();
+        edit(command, command == null);
+    }
+    JPopupMenu associationMenu(Properties command) {
+        JPopupMenu menu = new JPopupMenu();
+        JMenuItem remove = new JMenuItem("Remove command association");
+        remove.setEnabled(command != null && command == assignedCommand());
+        remove.addActionListener(e -> unassignKey());
+        menu.add(remove);
+        return menu;
+    }
+    private void unassignKey() {
+        if (key != null && bindings != null) { bindings.remove("G" + key.getG13KeyCode()); save(); }
+    }
+    private void assignCommand(Properties command) {
+        if (key == null || command == null || command.containsKey("unsupported")) return;
+        if ("joystick".equals(command.getProperty("action"))) {
+            if (key.getG13KeyCode() < 35 || key.getG13KeyCode() > 39) {
+                JOptionPane.showMessageDialog(this, "Assign a joystick command to a joystick direction or its press button."); return;
+            }
+            if (key.getG13KeyCode() >= 36) { bindings.setProperty("stick", "absolute"); loading = true; joystick.setSelectedIndex(1); loading = false; }
+        }
+        bindings.setProperty("G" + key.getG13KeyCode(), "q," + command.getProperty("id")); save();
+    }
     private void edit(boolean create) {
-        Properties original = create ? new Properties() : list.getSelectedValue(); if (original == null) return;
+        if (!create && list.getSelectedValue() == null) return;
+        edit(create ? null : list.getSelectedValue(), false);
+    }
+    private void edit(Properties original, boolean assignAfterSave) {
+        boolean create = original == null;
+        if (create) original = new Properties();
         if (create) original.setProperty("id", UUID.randomUUID().toString());
-        Properties edited = CommandEditor.show(this, original); if (edited == null) return;
+        Properties edited = commandEditor.apply(original); if (edited == null) return;
         try { CommandStore.save(Configs.getConfigDir(), edited); reloadCommands();
             for (int i = 0; i < commands.size(); i++) if (edited.getProperty("id").equals(commands.get(i).getProperty("id"))) { list.setSelectedIndex(i); list.ensureIndexIsVisible(i); break; }
+            if (assignAfterSave) assignCommand(edited);
             firePropertyChange("bindingsSaved", false, true); }
         catch (IOException e) { error(e); }
     }

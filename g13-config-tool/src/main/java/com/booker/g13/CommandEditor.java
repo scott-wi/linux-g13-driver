@@ -1,6 +1,7 @@
 package com.booker.g13;
 
 import java.awt.*;
+import java.awt.event.*;
 import java.util.*;
 import javax.swing.*;
 
@@ -34,6 +35,40 @@ final class CommandEditor {
         dialog.setMinimumSize(new Dimension(600, 500)); dialog.setResizable(true); dialog.pack();
         dialog.setLocationRelativeTo(owner); dialog.setVisible(true);
         return result[0];
+    }
+    /** Focus stays here while capturing, so Tab, Enter, Space and Escape are keys too. */
+    static final class KeyCaptureButton extends JButton {
+        private final JComboBox<JavaToLinuxKeymapping.KeyMapping> keys;
+        private boolean capturing;
+        private int pressed = KeyEvent.VK_UNDEFINED;
+        KeyCaptureButton(JComboBox<JavaToLinuxKeymapping.KeyMapping> keys) {
+            super("Press a key…");
+            this.keys = keys;
+            setToolTipText("Click, then press one keyboard key. Click again or move focus to cancel.");
+            addActionListener(e -> {
+                if (capturing) stop();
+                else { capturing = true; pressed = KeyEvent.VK_UNDEFINED; setFocusTraversalKeysEnabled(false); setText("Press a key now…"); requestFocusInWindow(); }
+            });
+            addFocusListener(new FocusAdapter() {
+                @Override public void focusLost(FocusEvent e) { stop(); }
+            });
+        }
+        private void stop() {
+            capturing = false; pressed = KeyEvent.VK_UNDEFINED;
+            setFocusTraversalKeysEnabled(true); setText("Press a key…");
+        }
+        @Override protected void processKeyEvent(KeyEvent event) {
+            if (!capturing) { super.processKeyEvent(event); return; }
+            event.consume();
+            if (event.getID() == KeyEvent.KEY_PRESSED && pressed == KeyEvent.VK_UNDEFINED) {
+                var mapping = JavaToLinuxKeymapping.mappings().stream()
+                        .filter(k -> k.javaCode() == event.getKeyCode() && k.javaLocation() == event.getKeyLocation())
+                        .findFirst().orElseGet(() -> JavaToLinuxKeymapping.C_CODE_TO_DATA.get(JavaToLinuxKeymapping.keyEventToCCode(event)));
+                if (mapping == null) { setText("Unknown key — try another…"); return; }
+                keys.setSelectedItem(mapping); pressed = event.getKeyCode();
+                setText("Selected: " + mapping.name() + " — release key");
+            } else if (event.getID() == KeyEvent.KEY_RELEASED && event.getKeyCode() == pressed) stop();
+        }
     }
     static View build(Properties original) {
         Properties draft = new Properties(); draft.putAll(original);
@@ -71,7 +106,11 @@ final class CommandEditor {
         playback.addActionListener(e -> { count.setEnabled(playback.getSelectedIndex() == 3); delay.setEnabled(playback.getSelectedIndex() != 0); });
         count.setEnabled(playback.getSelectedIndex() == 3); delay.setEnabled(playback.getSelectedIndex() != 0);
         JPanel cards = new JPanel(new CardLayout(8, 8));
-        JPanel keyCard = new JPanel(new BorderLayout()); keyCard.add(key, BorderLayout.NORTH);
+        KeyCaptureButton capture = new KeyCaptureButton(key);
+        JPanel keyControls = new JPanel(new BorderLayout(8, 8));
+        keyControls.add(key, BorderLayout.NORTH); keyControls.add(capture, BorderLayout.CENTER);
+        keyControls.add(new JLabel("Capture one key; use Key combination for shortcuts."), BorderLayout.SOUTH);
+        JPanel keyCard = new JPanel(new BorderLayout()); keyCard.add(keyControls, BorderLayout.NORTH);
         cards.add(keyCard, "0"); cards.add(new JScrollPane(chord), "1"); cards.add(macroCard, "2");
         JPanel bankCard = new JPanel(new BorderLayout()); bankCard.add(bank, BorderLayout.NORTH); cards.add(bankCard, "3");
         cards.add(new JLabel("Assign to the joystick directions or press button."), "4");
@@ -88,6 +127,7 @@ final class CommandEditor {
             warning.setEditable(false); warning.setLineWrap(true); warning.setWrapStyleWord(true); panel.add(warning, BorderLayout.SOUTH);
         }
         return new View(panel, () -> {
+                if (capture.capturing) throw new IllegalArgumentException("Release the captured key or cancel key capture before saving.");
                 if (macro.isRecording()) throw new IllegalArgumentException("Stop recording before saving the command.");
                 try { delay.commitEdit(); count.commitEdit(); }
                 catch (java.text.ParseException error) { throw new IllegalArgumentException("Enter valid numeric playback settings."); }

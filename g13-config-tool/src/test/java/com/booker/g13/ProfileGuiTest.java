@@ -304,6 +304,68 @@ public class ProfileGuiTest {
                 System.currentTimeMillis(), 0, point.x, point.y, count, false, button));
     }
 
+    static void checkSimpleKeyCapture() {
+        Properties original = new Properties(); original.setProperty("name", "Capture test"); original.setProperty("action", "p,k.17");
+        var view = CommandEditor.build(original);
+        var capture = find(view.panel(), CommandEditor.KeyCaptureButton.class);
+        int[][] cases = {
+            {java.awt.event.KeyEvent.VK_A, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD, 30},
+            {java.awt.event.KeyEvent.VK_TAB, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD, 15},
+            {java.awt.event.KeyEvent.VK_ENTER, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD, 28},
+            {java.awt.event.KeyEvent.VK_ESCAPE, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD, 1},
+            {java.awt.event.KeyEvent.VK_SPACE, java.awt.event.KeyEvent.KEY_LOCATION_STANDARD, 57},
+            {java.awt.event.KeyEvent.VK_CONTROL, java.awt.event.KeyEvent.KEY_LOCATION_RIGHT, 97},
+            {java.awt.event.KeyEvent.VK_ENTER, java.awt.event.KeyEvent.KEY_LOCATION_NUMPAD, 96}
+        };
+        for (int[] test : cases) {
+            capture.doClick();
+            for (int id : new int[]{java.awt.event.KeyEvent.KEY_PRESSED, java.awt.event.KeyEvent.KEY_RELEASED}) {
+                var event = new java.awt.event.KeyEvent(capture, id, 0, 0, test[0], java.awt.event.KeyEvent.CHAR_UNDEFINED, test[1]);
+                capture.processKeyEvent(event);
+                ProfileImportTest.check(event.isConsumed(), "capture leaked a key into dialog actions");
+            }
+            ProfileImportTest.check(("p,k." + test[2]).equals(view.commit().get().getProperty("action")), "captured wrong keyboard key");
+            ProfileImportTest.check(capture.getFocusTraversalKeysEnabled(), "capture did not restore Tab navigation");
+        }
+        capture.doClick(); capture.doClick();
+        ProfileImportTest.check("p,k.96".equals(view.commit().get().getProperty("action")), "cancelling capture changed the key");
+        ProfileImportTest.check("p,k.17".equals(original.getProperty("action")), "capturing modified the original command before Save");
+    }
+
+    static void checkCommandAssociationEditing() throws Exception {
+        Properties saved = Configs.loadBindings(2);
+        try {
+            Properties bank = new Properties(); bank.putAll(saved); bank.remove("G0"); bank.remove("G1");
+            KeybindPanel panel = new KeybindPanel(); panel.setBindings(2, bank);
+            int count = CommandStore.load(Configs.getConfigDir()).size();
+            panel.commandEditor = original -> null;
+            panel.editKeyCommand(Key.getKeyFor(0));
+            ProfileImportTest.check(!bank.containsKey("G0") && CommandStore.load(Configs.getConfigDir()).size() == count,
+                    "cancelling a new command changed assignments or catalog");
+            panel.commandEditor = original -> {
+                Properties edited = new Properties(); edited.putAll(original);
+                edited.setProperty("name", "Preview test command"); edited.setProperty("action", "p,k.17"); return edited;
+            };
+            panel.editKeyCommand(Key.getKeyFor(0));
+            String reference = Configs.loadBindings(2).getProperty("G0");
+            ProfileImportTest.check(reference != null && reference.startsWith("q,"), "new preview command was not assigned on Save");
+            panel.setSelectedKey(Key.getKeyFor(1)); button(panel, "Assign to button").doClick();
+            panel.commandEditor = original -> {
+                ProfileImportTest.check(reference.equals("q," + original.getProperty("id")), "opened the wrong command");
+                Properties edited = new Properties(); edited.putAll(original); edited.setProperty("name", "Renamed preview command"); return edited;
+            };
+            panel.editKeyCommand(Key.getKeyFor(0));
+            ProfileImportTest.check(reference.equals(Configs.loadBindings(2).getProperty("G0")), "editing changed command identity");
+            menuItem(panel.associationMenu(panel.assignedCommand()), "Remove command association").doClick();
+            Properties result = Configs.loadBindings(2);
+            ProfileImportTest.check(!result.containsKey("G0") && reference.equals(result.getProperty("G1")),
+                    "removing one association changed another button");
+            ProfileImportTest.check(CommandStore.load(Configs.getConfigDir()).stream().anyMatch(c ->
+                    reference.equals("q," + c.getProperty("id")) && "Renamed preview command".equals(c.getProperty("name"))),
+                    "removing association deleted the command");
+        } finally { Configs.saveBindings(2, saved); }
+    }
+
     static void checkPreviewDoubleClick(G13 gui) {
         gui.setSize(1920, 1080);
         layout(gui);
@@ -323,7 +385,13 @@ public class ProfileGuiTest {
                 && editor.getWidth() == editor.getMinimumSize().width, "blank preview double-click did not open only the editor");
         toggle(gui, "Editor").doClick();
         layout(gui);
+        var originalEditor = bindings.commandEditor;
+        Properties[] opened = new Properties[1];
+        bindings.commandEditor = command -> { opened[0] = command; return null; };
         previewClick(map, map.imagePointToComponent(80, 203), 2, java.awt.event.MouseEvent.BUTTON1);
+        ProfileImportTest.check(opened[0] != null && opened[0] == bindings.assignedCommand(),
+                "key double-click did not open its associated command");
+        bindings.commandEditor = originalEditor;
         layout(gui);
         ProfileImportTest.check(editor.isVisible() && button(bindings, "Assign to button").isEnabled(),
                 "key double-click did not select a key and open its editor");
@@ -491,6 +559,8 @@ public class ProfileGuiTest {
                 ProfileImportTest.check("Updated!\n".equals(draft.getProperty("text")) && draft.getProperty("sequence").endsWith("kd.28,ku.28"), "text editor did not generate runnable output");
                 ProfileImportTest.check(!CommandStore.load(Configs.getConfigDir()).stream().filter(c -> c.getProperty("id").equals(command.getProperty("id"))).findFirst().orElseThrow().getProperty("text").equals("Updated!\n"), "draft editor wrote before Save");
                 draft.setProperty("name", "Edited imported command"); CommandStore.save(Configs.getConfigDir(), draft);
+                checkSimpleKeyCapture();
+                checkCommandAssociationEditing();
                 KeybindPanel bindings = find(gui, KeybindPanel.class);
                 combo(bindings, "Mapped keys").setSelectedIndex(1);
                 ProfileImportTest.check("absolute".equals(Configs.loadBindings(0).getProperty("stick")),
