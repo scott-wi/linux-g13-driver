@@ -143,9 +143,21 @@ public class G13 extends JPanel {
         p.setMinimumSize(new Dimension(Math.max(330, p.getLayout().minimumLayoutSize(p).width), 300));
         installPreviewDoubleClick(p, new java.awt.event.MouseAdapter() {
             @Override public void mouseClicked(java.awt.event.MouseEvent event) {
-                if (SwingUtilities.isLeftMouseButton(event) && event.getClickCount() == 2)
+                if (SwingUtilities.isLeftMouseButton(event) && event.getClickCount() == 2) {
+                    Key key = event.getComponent() == g13Label ? g13Label.keyAtComponent(event.getPoint()) : null;
                     setSidebarVisibility(profileSidebar.isVisible(), true);
+                    if (key != null) keybindPanel.editKeyCommand(key);
+                }
             }
+            private void popup(java.awt.event.MouseEvent event) {
+                if (!event.isPopupTrigger() || event.getComponent() != g13Label) return;
+                Key key = g13Label.keyAtComponent(event.getPoint());
+                if (key == null) return;
+                keybindPanel.setSelectedKey(key);
+                keybindPanel.associationMenu(keybindPanel.assignedCommand()).show(g13Label, event.getX(), event.getY());
+            }
+            @Override public void mousePressed(java.awt.event.MouseEvent event) { popup(event); }
+            @Override public void mouseReleased(java.awt.event.MouseEvent event) { popup(event); }
         });
 
 		editorSidebar.setPreferredSize(new Dimension(390, 720));
