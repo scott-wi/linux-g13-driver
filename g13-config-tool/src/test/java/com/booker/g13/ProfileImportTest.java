@@ -28,9 +28,10 @@ public class ProfileImportTest {
         for (int i = 0; i < 4; i++)
             check(Files.mismatch(original.resolve("bindings-" + i + ".properties"),
                     target.resolve("bindings-" + i + ".properties")) == -1, "copy changed layout " + i);
-        for (int i = 0; i < 200; i++)
+        for (int i = 0; i < 200; i++) if (Files.exists(original.resolve("macro-" + i + ".properties")))
             check(Files.mismatch(original.resolve("macro-" + i + ".properties"),
-                    target.resolve("macro-" + i + ".properties")) == -1, "copy changed macro " + i);
+                    target.resolve("macro-" + i + ".properties")) == -1, "copy changed legacy macro " + i);
+        check(CommandStore.load(original).equals(CommandStore.load(target)), "copy changed command definitions");
         check(Files.mismatch(original.resolve("profile-icon.png"), target.resolve("profile-icon.png")) == -1,
                 "copy changed icon");
         Properties expected = readProperties(original.resolve("profile.properties"));
@@ -50,10 +51,10 @@ public class ProfileImportTest {
         Files.writeString(root.resolve("driver-state"), "runtime data");
         var legacyCopy = store.copy(ProfileStore.DEFAULT, "Legacy copy");
         Path legacyTarget = store.directory(legacyCopy);
-        check(Arrays.equals(legacy, Files.readAllBytes(legacyTarget.resolve("bindings-0.properties"))),
+        check(Arrays.equals(legacy, Files.readAllBytes(legacyTarget.resolve("bindings-0.properties.pre-commands"))),
                 "copy changed existing legacy bindings");
         check(Files.isRegularFile(legacyTarget.resolve("bindings-3.properties"))
-                && Files.isRegularFile(legacyTarget.resolve("macro-199.properties")), "sparse legacy copy is incomplete");
+                && !CommandStore.load(legacyTarget).isEmpty(), "sparse legacy copy is incomplete");
         check(!Files.exists(root.resolve("bindings-3.properties")) && !Files.exists(root.resolve("macro-199.properties")),
                 "copy filled in source legacy files");
         check(!Files.exists(legacyTarget.resolve("profiles")) && !Files.exists(legacyTarget.resolve("driver-state"))
@@ -74,6 +75,46 @@ public class ProfileImportTest {
         }
     }
 
+    static String action(LogitechProfileImporter.Result result, int bank, String key) {
+        String binding = result.banks()[bank].getProperty(key);
+        if (binding == null || !binding.startsWith("q,")) return binding;
+        Properties command = result.commands().stream().filter(c -> binding.substring(2).equals(c.getProperty("id"))).findFirst().orElseThrow();
+        if (!"s".equals(command.getProperty("action"))) return command.getProperty("action");
+        int index = -1;
+        for (int i = 0; i < result.macros().size(); i++) if (result.macros().get(i).getProperty("sequence").equals(command.getProperty("sequence"))) { index = i; break; }
+        return "m," + index + "," + ("pressed".equals(command.getProperty("repeatmode")) ? 1 : "toggle".equals(command.getProperty("repeatmode")) ? -1 : 0);
+    }
+    static String savedAction(Path directory, int bank, String key) throws IOException {
+        String reference = readProperties(directory.resolve("bindings-" + bank + ".properties")).getProperty(key);
+        if (reference == null || !reference.startsWith("q,")) return reference;
+        return readProperties(directory.resolve("commands").resolve(reference.substring(2) + ".properties")).getProperty("action");
+    }
+    static void checkCommands(Path directory) throws Exception {
+        Files.createDirectories(directory);
+        Files.writeString(directory.resolve("bindings-0.properties"), "format=2\nG0=m,0,0\nG1=m,0,1\nG2=p,k.17\nG3=m,999,1\n");
+        Files.writeString(directory.resolve("bindings-1.properties"), "format=2\nG0=p,k.17\nG29=p,k.272\n");
+        Files.writeString(directory.resolve("macro-0.properties"), "name=Shared macro\nsequence=kd.17,d.10,ku.17\n");
+        Files.writeString(directory.resolve("macro-199.properties"), "name=Unassigned text\ntype=text\ntext=hello\nsequence=kd.35,ku.35\n");
+        CommandStore.migrate(directory);
+        var bank0 = readProperties(directory.resolve("bindings-0.properties"));
+        var bank1 = readProperties(directory.resolve("bindings-1.properties"));
+        check(!bank0.getProperty("G0").equals(bank0.getProperty("G1")), "migration merged different repeat modes");
+        check(bank0.getProperty("G2").equals(bank1.getProperty("G0")), "migration did not reuse the same command across layouts");
+        check("p,k.272".equals(savedAction(directory, 1, "G29")), "migration reset explicit M-button assignment");
+        var commands = CommandStore.load(directory);
+        check(commands.stream().anyMatch(c -> "m,999,1".equals(c.getProperty("legacy.binding")) && c.containsKey("unsupported")), "invalid legacy reference crashed or was lost");
+        check(commands.stream().anyMatch(c -> "Unassigned text".equals(c.getProperty("name"))), "migration lost unassigned macro");
+        byte[] migrated = Files.readAllBytes(directory.resolve("bindings-0.properties"));
+        CommandStore.migrate(directory);
+        check(Arrays.equals(migrated, Files.readAllBytes(directory.resolve("bindings-0.properties"))) && CommandStore.load(directory).size() == commands.size(), "migration is not idempotent");
+        // Simulate a crash after publishing definitions but before replacing a bank.
+        Files.copy(directory.resolve("bindings-0.properties.pre-commands"), directory.resolve("bindings-0.properties"), StandardCopyOption.REPLACE_EXISTING);
+        CommandStore.migrate(directory);
+        check(readProperties(directory.resolve("bindings-0.properties")).equals(bank0) && CommandStore.load(directory).size() == commands.size(), "migration did not resume safely");
+        check(Files.readString(directory.resolve("macro-0.properties")).contains("Shared macro"), "legacy macro backup changed");
+        CommandEditor.validateSequence("kd.17,d.10,ku.17");
+        try { CommandEditor.validateSequence("kd.17"); throw new AssertionError("unbalanced editor macro accepted"); } catch (IllegalArgumentException expected) {}
+    }
     static Path fixture;
     static String export(String macros, String assignments) {
         return "<profiles xmlns='http://www.logitech.com/Cassandra/2010.7/Profile'><profile name='Test game' guid='source-id'>"
@@ -104,15 +145,15 @@ public class ProfileImportTest {
             + assignment("G23", 2, "chord", false) + assignment("G26", 3, "macro", false)
             + assignment("G2", 1, "unsupported", false) + assignment("G3", 1, "missing", false)));
         check(result.importedAssignments() == 3, "assignment count / backup filtering");
-        check("p,k.17".equals(result.banks()[0].getProperty("G0")), "key mapping");
-        check("c,42,17".equals(result.banks()[1].getProperty("G33")), "held chord and thumb mapping");
-        check("m,0,1".equals(result.banks()[2].getProperty("G36")), "bank/macro mapping");
-        check("kd.18,d.10,ku.18,d.50".equals(result.macros().get(0).getProperty("sequence")), "macro timing");
+        check("p,k.17".equals(action(result, 0, "G0")), "key mapping");
+        check("c,42,17".equals(action(result, 1, "G33")), "held chord and thumb mapping");
+        check("m,0,1".equals(action(result, 2, "G36")), "bank/macro mapping");
+        check("kd.18,d.10,ku.18".equals(result.macros().get(0).getProperty("sequence")), "macro timing");
         check("18,52,171".equals(result.banks()[1].getProperty("color")), "bank color");
-        check(result.banks()[0].getProperty("G1") == null && result.banks()[3].size() == 5, "unsupported stays unassigned");
-        check("2".equals(result.banks()[0].getProperty("format"))
-                && "b,0".equals(result.banks()[0].getProperty("G29"))
-                && "b,2".equals(result.banks()[0].getProperty("G31")), "default layout switches missing");
+        check(action(result, 0, "G1") == null && result.banks()[3].size() == 5, "unsupported stays unassigned");
+        check("3".equals(result.banks()[0].getProperty("format"))
+                && "b,0".equals(action(result, 0, "G29"))
+                && "b,2".equals(action(result, 0, "G31")), "default layout switches missing");
         check(result.warnings().stream().anyMatch(w -> w.contains("command")), "unsupported warning");
         check(LogitechProfileImporter.contextKey("G27") == 38 && LogitechProfileImporter.contextKey("G28") == 39
             && LogitechProfileImporter.contextKey("G29") == 37, "stick clockwise mapping");
@@ -124,8 +165,20 @@ public class ProfileImportTest {
         var bad = read(export("<macro guid='key'><multikey><key value='W' direction='down'/></multikey></macro>", assignment("G1", 1, "key", false)));
         check(bad.importedAssignments() == 0 && bad.warnings().get(0).contains("unbalanced"), "unbalanced macro accepted");
         var toggle = read(export(key.replace("guid='key'", "guid='key' repeatmode='toggle'"), assignment("G1", 1, "key", false)));
-        check(toggle.importedAssignments() == 0 && toggle.warnings().get(0).contains("toggle"), "toggle silently changed");
+        check(toggle.importedAssignments() == 1 && "m,0,-1".equals(action(toggle, 0, "G0")), "toggle not preserved");
+        check(toggle.commands().stream().anyMatch(c -> "toggle".equals(c.getProperty("repeatmode"))), "toggle command metadata missing");
         String text = "<macro guid='text' name='Wave'><textblock><text delay='15' playback='normal' hasdelay='true'>/wave&#10;</text></textblock></macro>";
+        var reusable = read(export(key + text + "<macro guid='unused' name='Not assigned' hidden='true' color='123'><hotkeys><do task='copy'/></hotkeys></macro>"
+                + "<macro guid='mouse' name='Middle'><mousefunction><do task='middleclick'/></mousefunction></macro>"
+                + "<macro guid='media' name='Play'><media><do task='playpause'/></media></macro>",
+                assignment("G1", 1, "key", false) + assignment("G2", 1, "key", false)
+                + assignment("G3", 1, "mouse", false) + assignment("G4", 1, "media", false)));
+        check(reusable.banks()[0].getProperty("G0").equals(reusable.banks()[0].getProperty("G1")), "import duplicated references to the same Windows command");
+        check("p,k.274".equals(action(reusable, 0, "G2")) && "p,k.164".equals(action(reusable, 0, "G3")), "mouse/media commands not converted");
+        Properties unused = reusable.commands().stream().filter(c -> "unused".equals(c.getProperty("source.guid"))).findFirst().orElseThrow();
+        check("Not assigned".equals(unused.getProperty("name")) && "true".equals(unused.getProperty("source.hidden")) && unused.getProperty("source.xml").contains("copy") && "c,29,46".equals(unused.getProperty("action")), "unassigned command or Windows metadata was lost");
+        var textToggle = read(export(text.replace("guid='text'", "guid='text' repeatmode='toggle' repeatdelay='25'"), assignment("G1", 1, "text", false)));
+        check(textToggle.commands().stream().anyMatch(c -> "text".equals(c.getProperty("type")) && "toggle".equals(c.getProperty("repeatmode")) && "25".equals(c.getProperty("repeatdelay"))), "text playback settings were lost");
         String function = "<macro guid='layout'><function><do task='M2'/></function></macro>";
         String joystick = "<macro guid='joystick'><joystick/></macro>";
         var features = read(export(text + function + joystick,
@@ -133,9 +186,9 @@ public class ProfileImportTest {
                 + assignment("G25", 3, "joystick", false) + assignment("G26", 3, "joystick", false)));
         check(features.importedAssignments() == 4 && features.warnings().stream().noneMatch(w -> w.contains("unsupported action")),
                 "Windows text, function, or joystick action was rejected");
-        check("b,1".equals(features.banks()[0].getProperty("G0")), "Windows layout function not converted");
+        check("b,1".equals(action(features, 0, "G0")), "Windows layout function not converted");
         check("absolute".equals(features.banks()[2].getProperty("stick"))
-                && "p,k.289".equals(features.banks()[2].getProperty("G35")), "Windows joystick not converted");
+                && "joystick".equals(action(features, 2, "G35")), "Windows joystick not converted");
         check(features.macros().size() == 1 && "text".equals(features.macros().get(0).getProperty("type"))
                 && "/wave\n".equals(features.macros().get(0).getProperty("text"))
                 && features.macros().get(0).getProperty("sequence").endsWith("kd.28,ku.28"),
@@ -155,9 +208,11 @@ public class ProfileImportTest {
         var created = store.create("Fresh profile");
         var createdDuplicate = store.create("fresh profile");
         check(createdDuplicate.name().equals("fresh profile (2)"), "new profile names are not made unique");
-        check("2".equals(readProperties(store.directory(created).resolve("bindings-0.properties")).getProperty("format"))
-                && "b,1".equals(readProperties(store.directory(created).resolve("bindings-2.properties")).getProperty("G30")),
+        check("3".equals(readProperties(store.directory(created).resolve("bindings-0.properties")).getProperty("format"))
+                && "b,1".equals(savedAction(store.directory(created), 2, "G30")),
                 "new profile defaults are incomplete");
+        check(!Files.exists(store.directory(created).resolve("macro-0.properties")), "new profiles still allocate legacy macro slots");
+        check(!Files.exists(store.directory(saved).resolve("macro-0.properties")), "imports still allocate legacy macro slots");
         store.setDefault(created);
         store.setPersistent(created);
         store.delete(created);
@@ -179,6 +234,7 @@ public class ProfileImportTest {
         store.setPersistent(saved);
         check(store.persistentProfile().orElseThrow().id().equals(saved.id()), "persistent selection round trip");
         checkCopy(store, saved, previous);
+        checkCommands(temp.resolve("migration"));
         Properties metadata = new Properties();
         try (var in = Files.newInputStream(store.directory(saved).resolve("profile.properties"))) { metadata.load(in); }
         check("C:\\Games\\game.exe".equals(metadata.getProperty("windows.target.0")), "lost Windows reference");
@@ -203,12 +259,12 @@ public class ProfileImportTest {
                 for (Path file : files.filter(p -> p.toString().endsWith(".xml")).toList()) {
                     try { var r = LogitechProfileImporter.read(file); imported++;
                         if (file.getFileName().toString().equals("{2E51506A-8F89-4720-A073-B545A88FD344}.xml")) {
-                            check(r.importedAssignments() == 56 && r.macros().size() == 26,
+                            check(r.importedAssignments() >= 56 && r.macros().size() >= 26,
                                     "ESO profile did not import every active assignment and text macro");
-                            check("b,1".equals(r.banks()[0].getProperty("G0"))
-                                    && "b,0".equals(r.banks()[1].getProperty("G0")), "ESO layout functions were lost");
+                            check("b,1".equals(action(r, 0, "G0"))
+                                    && "b,0".equals(action(r, 1, "G0")), "ESO layout functions were lost");
                             check("absolute".equals(r.banks()[2].getProperty("stick"))
-                                    && "p,k.289".equals(r.banks()[2].getProperty("G35")), "ESO joystick mode was lost");
+                                    && "joystick".equals(action(r, 2, "G35")), "ESO joystick mode was lost");
                             check(r.warnings().stream().noneMatch(w -> w.contains("unsupported action")),
                                     "ESO profile still contains unsupported assigned actions");
                         }

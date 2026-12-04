@@ -1,11 +1,19 @@
 #!/bin/bash
 # No network, packages, services or devices are touched by these tests.
 set -euo pipefail
+if (($# == 0)); then
+    bash "$0" 44
+    bash "$0" 45
+    exit
+fi
+preview_version=$1
+[[ $preview_version == 44 || $preview_version == 45 ]]
+export preview_test_version=$preview_version
 root=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)
 base=$(mktemp -d)
 trap 'rm -rf -- "$base"' EXIT
 export preview_test_base=$base preview_test_root=$root
-payload=$base/g13-test-fedora-44-x86_64
+payload=$base/g13-test-fedora-$preview_version-x86_64
 mkdir -p "$payload"/{bin,libexec,share/java,share/systemd,share/udev} "$base/java/lib/server"
 . "$root/g13-driver/src/scripts/release-common.sh"
 for file in "${release_files[@]}"; do printf 'fixture\n' > "$payload/$file"; chmod 644 "$payload/$file"; done
@@ -15,22 +23,22 @@ cat > "$payload/install.sh" <<'PAYLOAD'
 printf 'deploy %s\n' "$*" >> "$preview_test_base/calls"
 PAYLOAD
 chmod 755 "$payload/install.sh" "$payload"/bin/* "$payload"/libexec/*
-printf 'format=2\nversion=2.0.0\nrevision=abcdef\ndirty=false\nos_id=fedora\nos_version=44\narchitecture=x86_64\nrelease=g13-test-fedora-44-x86_64\n' > "$payload/release.meta"
+printf 'format=2\nversion=2.0.0\nrevision=abcdef\ndirty=false\nos_id=fedora\nos_version=%s\narchitecture=x86_64\nrelease=g13-test-fedora-%s-x86_64\n' "$preview_version" "$preview_version" > "$payload/release.meta"
 write_checksums "$payload"
 verify_release "$payload"
-asset=g13-preview-fedora-44-x86_64.tar.gz
+asset=g13-preview-fedora-$preview_version-x86_64.tar.gz
 tar -czf "$base/$asset" -C "$base" "${payload##*/}"
 (cd "$base" && sha256sum "$asset") > "$base/checksum"
 touch "$base/java/lib/libawt_xawt.so"
-cat > "$base/release.json" <<'JSON'
-{"tag_name":"preview-main-123-1","prerelease":true,"draft":false,"published_at":"2026-09-16T00:00:00Z","assets":[{"name":"g13-preview-fedora-44-x86_64.tar.gz","id":1,"state":"uploaded"},{"name":"g13-preview-fedora-44-x86_64.tar.gz.sha256","id":2,"state":"uploaded"}]}
+cat > "$base/release.json" <<JSON
+{"tag_name":"preview-main-123-1","prerelease":true,"draft":false,"published_at":"2026-09-16T00:00:00Z","assets":[{"name":"g13-preview-fedora-$preview_version-x86_64.tar.gz","id":1,"state":"uploaded"},{"name":"g13-preview-fedora-$preview_version-x86_64.tar.gz.sha256","id":2,"state":"uploaded"}]}
 JSON
 cat > "$base/harness" <<'HARNESS'
 set -euo pipefail
 source "$preview_test_root/install.sh"
 export HOME="$preview_test_base/home" XDG_CONFIG_HOME="$preview_test_base/home/.config"
 mkdir -p "$XDG_CONFIG_HOME"
-read_platform() { platform=${test_platform:-fedora}; version=${test_version:-44}; architecture=x86_64; }
+read_platform() { platform=${test_platform:-fedora}; version=${test_version:-$preview_test_version}; architecture=x86_64; }
 id() { printf '1000\n'; }
 rpm() { [[ ${test_missing:-false} == false || -f $preview_test_base/packages-installed ]]; }
 dnf() { :; }
@@ -66,7 +74,7 @@ curl() {
             if [[ ${test_no_release:-false} == true ]]; then printf '[]\n' > "$output";
             else jq -s . "$preview_test_base/release.json" > "$output"; fi ;;
         */releases/tags/*) cp "$preview_test_base/release.json" "$output" ;;
-        */releases/assets/1) cp "$preview_test_base/g13-preview-fedora-44-x86_64.tar.gz" "$output" ;;
+        */releases/assets/1) cp "$preview_test_base/g13-preview-fedora-$preview_test_version-x86_64.tar.gz" "$output" ;;
         */releases/assets/2)
             if [[ ${test_bad_checksum:-false} == true ]]; then printf 'wrong\n' > "$output";
             else cp "$preview_test_base/checksum" "$output"; fi ;;
@@ -120,6 +128,11 @@ mv "$base/java/lib/libawt_xawt.so.saved" "$base/java/lib/libawt_xawt.so"
 test_ldd_missing=true run_bad --check
 test_version=43 run_bad
 ! grep -q sudo "$base/calls"
+test_version=46 run_bad
+! grep -q sudo "$base/calls"
+# Published previews for the other Fedora version must never be substituted.
+if [[ $preview_version == 44 ]]; then test_version=45 run_bad; else test_version=44 run_bad; fi
+! grep -q deploy "$base/calls"
 test_no_release=true run_bad
 ! grep -q deploy "$base/calls"
 test_bad_checksum=true run_bad
@@ -137,4 +150,4 @@ tar -czf "$base/$asset" -C "$base" "${payload##*/}"
 run_bad
 grep -q 'link or special file' "$base/output"
 ! grep -q deploy "$base/calls"
-printf '%s preview installer tests passed.\n' "$passed"
+printf '%s Fedora %s preview installer tests passed.\n' "$passed" "$preview_version"

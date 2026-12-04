@@ -22,23 +22,17 @@ import javax.swing.UIManager;
 public class G13 extends JPanel {
 
 	private static final long serialVersionUID = 1L;
-	
+
 	/**
 	 * The application version, retrieved from the JAR's manifest file. Defaults to "Development".
 	 */
-	public static final String VERSION = G13.class.getPackage().getImplementationVersion() != null 
-			? G13.class.getPackage().getImplementationVersion() 
+	public static final String VERSION = G13.class.getPackage().getImplementationVersion() != null
+			? G13.class.getPackage().getImplementationVersion()
 			: "Development";
-	
-	/**
-	 * The maximum number of macros that can be configured.
-	 */
-	private static final int MAX_MACROS = 200;
 
 	// UI Components
 	private final ImageMap g13Label = new ImageMap(); // The interactive G13 keypad image.
 	private final KeybindPanel keybindPanel = new KeybindPanel(); // Panel for editing key bindings.
-	private final MacroEditorPanel macroEditorPanel = new MacroEditorPanel(); // Panel for editing macros.
 	private final JComboBox<String> layoutSelector = new JComboBox<>(new String[]{"M1", "M2", "M3"});
 	private final JLabel activeLayout = new JLabel("Device: checking…");
 	private final Timer stateTimer = new Timer(50, event -> refreshDriverState());
@@ -53,15 +47,14 @@ public class G13 extends JPanel {
     private JSplitPane editorSplit;
 
 
-	
+
 	private final ProfileStore profileStore = new ProfileStore(Configs.getRootDir());
     private ProfileSidebar profileSidebar;
     private ProfileStore.Profile editingProfile = ProfileStore.DEFAULT;
 
     // Data storage
 	private final Properties[] keyBindings = new Properties[4]; // Holds the 4 binding profiles (M1, M2, M3, MR).
-	private final Properties[] macros = new Properties[MAX_MACROS]; // Holds all configured macros.
-	
+
 	/**
 	 * Constructor for the main G13 panel.
 	 * Initializes layout, loads configuration, and sets up UI components and listeners.
@@ -69,17 +62,18 @@ public class G13 extends JPanel {
 	public G13() {
 		setLayout(new BorderLayout(12, 12));
 		setBorder(BorderFactory.createEmptyBorder(0, 6, 12, 12));
-		
+
 		try {
+            for (var profile : profileStore.list()) CommandStore.migrate(profileStore.directory(profile));
             editingProfile = profileStore.persistentProfile().orElse(profileStore.defaultProfile());
             Configs.selectProfile(profileStore.directory(editingProfile));
         } catch (IOException | IllegalArgumentException e) { showProfileError(e); }
         // Load all configurations and initialize the UI.
 		if (!loadConfiguration()) throw new IllegalStateException("Cannot load G13 configuration");
-		
+
 		// Set the initial bindings to the first profile (M1).
 		keybindPanel.setBindings(0, keyBindings[0]);
-		
+
 		g13Label.addListener(new ImageMapListener() {
 			@Override
 			public void selected(Key key) {
@@ -87,27 +81,24 @@ public class G13 extends JPanel {
 					keybindPanel.setSelectedKey(null);
 					return;
 				}
-				
+
 				keybindPanel.setSelectedKey(key);
 			}
 
 			@Override
 			public void mouseover(Key key) {
 				// Currently unused, but preserved for future functionality.
-			}			
+			}
 		});
-		
+
         keybindPanel.addPropertyChangeListener("bindingsSaved", event -> refreshBindingLabels());
-        macroEditorPanel.addPropertyChangeListener("macroSaved", event -> refreshBindingLabels());
         profileSidebar = new ProfileSidebar(profileStore, new ProfileSidebar.Listener() {
             @Override public void selected(ProfileStore.Profile profile) {
                 if (!profileChangeAllowed()) profileSidebar.refresh(editingProfile);
                 else selectProfile(profile);
             }
             @Override public boolean profileChangeAllowed() {
-                if (!macroEditorPanel.isRecording()) return true;
-                JOptionPane.showMessageDialog(G13.this, "Stop macro recording before changing profiles.");
-                return false;
+                return true; // Command editing is modal and owns an isolated draft.
             }
             @Override public void importRequested() { importProfile(); }
             @Override public void themeChanged(boolean dark) {
@@ -156,20 +147,17 @@ public class G13 extends JPanel {
                     setSidebarVisibility(profileSidebar.isVisible(), true);
             }
         });
-		
+
 		editorSidebar.setPreferredSize(new Dimension(390, 720));
-		editorSidebar.add(keybindPanel, BorderLayout.NORTH);
-		editorSidebar.add(macroEditorPanel, BorderLayout.CENTER);
+		editorSidebar.add(keybindPanel, BorderLayout.CENTER);
+
         setUsableSidebarSize(editorSidebar);
         editorSplit = sidebarSplit(p, editorSidebar, 1.0);
         editorSplit.setName("Editor divider");
         profilesSplit = sidebarSplit(profileSidebar, editorSplit, 0.0);
         profilesSplit.setName("Profiles divider");
         add(profilesSplit, BorderLayout.CENTER);
-		
-		// Provide the macro data to the panels that need it.
-		keybindPanel.setMacros(macros);
-		macroEditorPanel.setMacros(macros);
+
 		profileSidebar.refresh(editingProfile);
 	}
 
@@ -306,17 +294,11 @@ public class G13 extends JPanel {
             return;
         }
         editingProfile = profile;
-        keybindPanel.setMacros(macros);
-        macroEditorPanel.setMacros(macros);
         mapBindings(selectedLayout < 0 ? 0 : selectedLayout);
         repaint();
     }
 
     private void importProfile() {
-        if (macroEditorPanel.isRecording()) {
-            JOptionPane.showMessageDialog(this, "Stop macro recording before importing a profile.");
-            return;
-        }
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle("Import a Logitech Gaming Software profile");
         chooser.setFileFilter(new FileNameExtensionFilter("Logitech XML profiles", "xml"));
@@ -324,7 +306,7 @@ public class G13 extends JPanel {
         try {
             var result = LogitechProfileImporter.read(chooser.getSelectedFile().toPath());
             String summary = result.name() + "\n" + result.importedAssignments()
-                    + " assignments across M1–M3; " + result.macros().size() + " macros.\n\n"
+                    + " assignments across M1–M3; " + result.commands().size() + " commands.\n\n"
                     + String.join("\n", result.warnings())
                     + "\n\nImport as a separate profile? Add a Linux executable afterward for automatic selection.";
             JTextArea preview = new JTextArea(summary, 18, 65);
@@ -345,25 +327,20 @@ public class G13 extends JPanel {
     }
 
 	/**
-	 * Loads all key binding profiles and macros from configuration files.
+	 * Loads and migrates the editing profile and its command references.
 	 * In case of an error, it displays a dialog to the user.
 	 */
 	private boolean loadConfiguration() {
 		try {
             Properties[] loadedBanks = new Properties[4];
-            Properties[] loadedMacros = new Properties[MAX_MACROS];
 			// Load the 4 binding profiles.
 			for (int i = 0; i < keyBindings.length; i++) {
 				loadedBanks[i] = Configs.loadBindings(i);
 			}
-			
-			// Load all possible macros.
-			for (int i = 0; i < macros.length; i++) {
-				loadedMacros[i] = Configs.loadMacro(i);
-			}
-			
+
+            CommandStore.migrate(Configs.getConfigDir());
+            for (int i = 0; i < loadedBanks.length; i++) loadedBanks[i] = Configs.loadBindings(i);
 			System.arraycopy(loadedBanks, 0, keyBindings, 0, keyBindings.length);
-            System.arraycopy(loadedMacros, 0, macros, 0, macros.length);
             // Apply the first binding profile (M1) by default.
 			mapBindings(0);
             return true;
@@ -374,7 +351,7 @@ public class G13 extends JPanel {
             return false;
 		}
 	}
-		
+
 	/**
 	 * Applies a specific binding profile to the keypad UI.
 	 * This method updates the visual representation of each key on the ImageMap
@@ -388,7 +365,7 @@ public class G13 extends JPanel {
 		changingLayout = false;
 		keybindPanel.setSelectedKey(null); // Deselect any key.
 		keybindPanel.setBindings(bindingNum, keyBindings[bindingNum]);
-		
+
         refreshBindingLabels();
     }
 
@@ -396,13 +373,13 @@ public class G13 extends JPanel {
         int bindingNum = layoutSelector.getSelectedIndex();
         if (bindingNum < 0 || bindingNum > 2) return;
 		// Iterate through all possible G-keys to update their display text.
-		for (int i = 0; i < 40; i++) { 
+		for (int i = 0; i < 40; i++) {
 			final Key k = Key.getKeyFor(i);
 			if (k == null) continue;
 
 			String property = "G" + i;
 			String val = keyBindings[bindingNum].getProperty(property);
-			
+
 			// Set default display values.
 			k.setMappedValue("Unassigned");
 			k.setRepeats("N/A");
@@ -410,17 +387,19 @@ public class G13 extends JPanel {
 				k.setMappedValue("Analog joystick");
 				continue;
 			}
-			
+
 			if (val != null && !val.isBlank()) {
 				// The value string is parsed to determine the binding type and value.
-				// Format: "p,k.keycode" for passthrough, "m,macroNum,repeats" for macro.
+				// Modern assignments are "q,command-ID"; inline forms remain readable during migration.
 				String[] parts = val.split("[,.]");
 				if (parts.length < 2) continue; // Ignore invalid format.
 
 				final String type = parts[0];
-				
+
 				try {
-					if ("p".equals(type)) { // Passthrough key
+					if ("q".equals(type)) {
+                        k.setMappedValue(keybindPanel.commandName(parts[1]));
+                    } else if ("p".equals(type)) { // Passthrough key
 						if (parts.length >= 3) {
 							int keycode = Integer.parseInt(parts[2]);
 							k.setMappedValue(JavaToLinuxKeymapping.cKeyCodeToString(keycode));
@@ -429,16 +408,6 @@ public class G13 extends JPanel {
                         k.setMappedValue("Chord: " + java.util.Arrays.stream(parts).skip(1)
                             .map(Integer::parseInt).map(JavaToLinuxKeymapping::cKeyCodeToString)
                             .collect(java.util.stream.Collectors.joining(" + ")));
-					} else if ("m".equals(type)) { // Macro
-						if (parts.length >= 3) {
-							int macroNum = Integer.parseInt(parts[1]);
-							if (macroNum >= 0 && macroNum < macros.length) {
-								final String macroName = macros[macroNum].getProperty("name", "Unnamed Macro");
-								boolean repeats = Integer.parseInt(parts[2]) != 0;
-								k.setMappedValue("Macro: " + macroName);
-								k.setRepeats(repeats ? "Yes" : "No");
-							}
-						}
 					} else if ("b".equals(type)) {
 						int bank = Integer.parseInt(parts[1]);
 						if (bank >= 0 && bank < 3) k.setMappedValue("Switch layout: M" + (bank + 1));
@@ -452,7 +421,7 @@ public class G13 extends JPanel {
 		}
         g13Label.repaint();
 	}
-	
+
 	/**
 	 * The main entry point for the application.
 	 * @param args Command line arguments (not used).
@@ -466,9 +435,9 @@ public class G13 extends JPanel {
             frame.setIconImage(ImageMap.G13_KEYPAD.getImage());
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
 
-            final G13 g13 = new G13();	
+            final G13 g13 = new G13();
             frame.getContentPane().add(g13, BorderLayout.CENTER);
-            
+
             frame.pack(); // Size the frame to fit its contents.
             frame.setMinimumSize(new Dimension(Math.max(1100, g13.getMinimumSize().width
                     + frame.getInsets().left + frame.getInsets().right), 720));

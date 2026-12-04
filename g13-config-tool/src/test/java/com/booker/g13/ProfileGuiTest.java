@@ -277,7 +277,7 @@ public class ProfileGuiTest {
         gui.applyDriverState(new DriverState.Snapshot(profileId, 1, "100"));
         ProfileImportTest.check(layouts.getSelectedIndex() == 1
                 && Key.getKeyFor(0).getMappedValue().equals(JavaToLinuxKeymapping.cKeyCodeToString(32))
-                && textField(editor, JavaToLinuxKeymapping.cKeyCodeToString(32)) != null,
+                && find(editor, JList.class).getModel().getSize() > 0,
                 "background M2 change did not update preview and selected-key editor");
         layouts.setSelectedIndex(0);
         gui.applyDriverState(new DriverState.Snapshot(profileId, 1, "100"));
@@ -325,7 +325,7 @@ public class ProfileGuiTest {
         layout(gui);
         previewClick(map, map.imagePointToComponent(80, 203), 2, java.awt.event.MouseEvent.BUTTON1);
         layout(gui);
-        ProfileImportTest.check(editor.isVisible() && checkbox(bindings, "Switch layout").isEnabled(),
+        ProfileImportTest.check(editor.isVisible() && button(bindings, "Assign to button").isEnabled(),
                 "key double-click did not select a key and open its editor");
         JSplitPane split = (JSplitPane) editor.getParent();
         split.setDividerLocation(split.getWidth() - 470 - split.getDividerSize());
@@ -444,7 +444,7 @@ public class ProfileGuiTest {
                 textMacro.setProperty("sequence", TextMacroCodec.sequence("hello\n", 0));
                 var store = new ProfileStore(Configs.getRootDir());
                 var saved = store.save(new LogitechProfileImporter.Result("Example game", "synthetic", java.util.List.of(), banks,
-                    java.util.List.of(textMacro), java.util.List.of(), 1));
+                    java.util.List.of(textMacro), java.util.List.of(), 1, java.util.List.of()));
                 BufferedImage sourceIcon = new BufferedImage(300, 100, BufferedImage.TYPE_INT_RGB);
                 Graphics2D sourceGraphics = sourceIcon.createGraphics();
                 sourceGraphics.setColor(Color.MAGENTA);
@@ -468,41 +468,46 @@ public class ProfileGuiTest {
                 ProfileImportTest.check(store.defaultProfile().id().equals("default"), "editing selection changed default");
                 ProfileImportTest.check(store.persistentProfile().isEmpty(), "editing selection enabled persistence");
                 ProfileImportTest.check(saved.applications().equals(java.util.List.of("example-game")), "application basename was not saved");
-                MacroEditorPanel editor = find(gui, MacroEditorPanel.class);
-                JComboBox<?> macroSelector = find(editor, JComboBox.class);
-                ProfileImportTest.check(macroSelector.isEnabled(), "imported macros cannot be selected");
-                JTextField macroName = find(editor, JTextField.class);
-                ProfileImportTest.check(macroName.isEnabled() && macroName.isEditable(), "imported macro slot zero is incorrectly protected");
-                macroName.setText("Edited imported macro");
-                macroName.postActionEvent();
-                ProfileImportTest.check("Edited imported macro".equals(Configs.loadMacro(0).getProperty("name")), "imported macro edit not saved");
-                ProfileImportTest.check("Edited imported macro".equals(ImageMap.bindingLabel(Key.getKeyFor(1))),
-                        "macro rename did not refresh its keypad label");
+                ProfileImportTest.check(find(gui, MacroEditorPanel.class) == null, "macro editor still occupies the command sidebar");
+                Properties command = CommandStore.load(Configs.getConfigDir()).stream().filter(c -> "text".equals(c.getProperty("type"))).findFirst().orElseThrow();
+                var dialog = CommandEditor.build(command);
+                dialog.panel().setSize(700, 660);
+                render(dialog.panel(), Path.of(args[0]).resolveSibling("g13-command-dialog.png"));
+                ProfileImportTest.check(checkDropdownUis(dialog.panel()) >= 5, "command dialog dropdowns do not use themed behavior");
+                textField(dialog.panel(), command.getProperty("name")).setText("Draft command name");
+                combo(dialog.panel(), "Once").setSelectedIndex(2);
+                Properties staged = dialog.commit().get();
+                ProfileImportTest.check("Draft command name".equals(staged.getProperty("name")) && !staged.getProperty("name").equals(command.getProperty("name")), "dialog mutated the live command before Save");
+                ProfileImportTest.check("toggle".equals(staged.getProperty("repeatmode")), "command dialog did not save toggle playback");
+                Properties unsupported = new Properties(); unsupported.setProperty("id", "unsupported"); unsupported.setProperty("name", "DPI"); unsupported.setProperty("action", "unsupported"); unsupported.setProperty("unsupported", "mouse-specific DPI");
+                var unsupportedDialog = CommandEditor.build(unsupported);
+                ProfileImportTest.check("unsupported".equals(unsupportedDialog.commit().get().getProperty("action")) && unsupportedDialog.commit().get().containsKey("unsupported"), "renaming unsupported command silently changed its behavior");
+                Properties draft = new Properties(); draft.putAll(command);
+                MacroEditorPanel editor = new MacroEditorPanel(); editor.editDraft(draft);
                 JComboBox<?> macroType = combo(editor, "Keystrokes");
-                ProfileImportTest.check(macroType.getSelectedIndex() == 1,
-                        "imported text macro did not open in the text editor");
+                ProfileImportTest.check(macroType.getSelectedIndex() == 1, "imported text command did not open as text");
                 JTextArea textEditor = find(editor, JTextArea.class);
-                textEditor.setText("Updated!\n");
-                button(editor, "Save text").doClick();
-                Properties editedText = Configs.loadMacro(0);
-                ProfileImportTest.check("Updated!\n".equals(editedText.getProperty("text"))
-                        && editedText.getProperty("sequence").endsWith("kd.28,ku.28"), "text macro editor did not save runnable output");
-                macroSelector.setSelectedIndex(1);
-                macroType.setSelectedIndex(1);
-                textEditor.setText("Created in Linux\n");
-                button(editor, "Save text").doClick();
-                ProfileImportTest.check("text".equals(Configs.loadMacro(1).getProperty("type"))
-                        && "Created in Linux\n".equals(Configs.loadMacro(1).getProperty("text")),
-                        "GUI could not create a new text macro");
+                textEditor.setText("Updated!\n"); editor.commitDraft();
+                ProfileImportTest.check("Updated!\n".equals(draft.getProperty("text")) && draft.getProperty("sequence").endsWith("kd.28,ku.28"), "text editor did not generate runnable output");
+                ProfileImportTest.check(!CommandStore.load(Configs.getConfigDir()).stream().filter(c -> c.getProperty("id").equals(command.getProperty("id"))).findFirst().orElseThrow().getProperty("text").equals("Updated!\n"), "draft editor wrote before Save");
+                draft.setProperty("name", "Edited imported command"); CommandStore.save(Configs.getConfigDir(), draft);
                 KeybindPanel bindings = find(gui, KeybindPanel.class);
                 combo(bindings, "Mapped keys").setSelectedIndex(1);
                 ProfileImportTest.check("absolute".equals(Configs.loadBindings(0).getProperty("stick")),
                         "joystick mode editor did not save analog mode");
                 bindings.setSelectedKey(Key.getKeyFor(0));
-                ProfileImportTest.check("c,42,17".equals(Configs.loadBindings(0).getProperty("G0")), "viewing chord changed binding");
-                checkbox(bindings, "Switch layout").doClick();
-                layoutBox(bindings).setSelectedIndex(2);
-                ProfileImportTest.check("b,2".equals(Configs.loadBindings(0).getProperty("G0")), "arbitrary button layout switch not saved");
+                ProfileImportTest.check("c,42,17".equals(ProfileImportTest.savedAction(Configs.getConfigDir(), 0, "G0")), "viewing chord changed binding");
+                bindings.reloadCommands();
+                JList<?> commandList = find(bindings, JList.class);
+                for (int i = 0; i < commandList.getModel().getSize(); i++) if ("Edited imported command".equals(((Properties)commandList.getModel().getElementAt(i)).getProperty("name"))) commandList.setSelectedIndex(i);
+                button(bindings, "Assign to button").doClick();
+                ProfileImportTest.check("Edited imported command".equals(Key.getKeyFor(0).getMappedValue()), "assignment preview did not use the command name");
+                bindings.setSelectedKey(Key.getKeyFor(2)); button(bindings, "Assign to button").doClick();
+                ProfileImportTest.check(Configs.loadBindings(0).getProperty("G0").equals(Configs.loadBindings(0).getProperty("G2")), "assigning a reusable command duplicated it");
+                draft.setProperty("name", "Renamed shared command"); CommandStore.save(Configs.getConfigDir(), draft);
+                bindings.reloadCommands();
+                button(bindings, "Assign to button").doClick();
+                ProfileImportTest.check("Renamed shared command".equals(Key.getKeyFor(0).getMappedValue()) && "Renamed shared command".equals(Key.getKeyFor(2).getMappedValue()), "shared rename did not update both labels");
                 ProfileImportTest.check(button(sidebar, "New…") != null && button(sidebar, "Import…") != null,
                         "new and import actions are not below the profile list");
                 JCheckBox persistentDetails = checkbox(sidebar, "Persistent profile");
@@ -585,7 +590,7 @@ public class ProfileGuiTest {
                 ProfileImportTest.check(tooltip.contains("A very long macro name") && tooltip.contains("G1</b>"),
                         "hover description lost the full binding or physical key name");
                 gui.setSize(gui.getPreferredSize());
-                ProfileImportTest.check(checkDropdownUis(gui) == 6, "main form dropdown coverage changed");
+                ProfileImportTest.check(checkDropdownUis(gui) == 2, "main form dropdown coverage changed");
                 BufferedImage light = render(gui, Path.of(args[0]));
                 checkbox(sidebar, "Dark mode").doClick();
                 ProfileImportTest.check(UiTheme.isDark(), "dark-mode control did not apply the theme");
@@ -593,7 +598,7 @@ public class ProfileGuiTest {
                         "dark-mode preference was not persisted");
                 SwingUtilities.updateComponentTreeUI(gui);
                 Path darkPath = Path.of(args[0]).resolveSibling("g13-ui-dark.png");
-                ProfileImportTest.check(checkDropdownUis(gui) == 6, "theme switch lost form-wide dropdown handling");
+                ProfileImportTest.check(checkDropdownUis(gui) == 2, "theme switch lost form-wide dropdown handling");
                 BufferedImage dark = render(gui, darkPath);
                 ProfileImportTest.check(light.getRGB(1, 1) != dark.getRGB(1, 1), "dark mode did not change the application surface");
                 checkHardwareHighlights(imageMap, Path.of(args[0]).resolveSibling("g13-hardware-pressed.png"));

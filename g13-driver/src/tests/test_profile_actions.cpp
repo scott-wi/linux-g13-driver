@@ -8,6 +8,7 @@
 #include <tuple>
 #include <iostream>
 #include <map>
+#include <algorithm>
 #include <csignal>
 #include <libusb-1.0/libusb.h>
 #define private public
@@ -172,6 +173,53 @@ int main(int argc, char** argv) {
         assert(contains(32, 0));
         device.actions[0]->set(1);
         assert(contains(33, 1));
+    }
+    {
+        std::filesystem::create_directories(root + "/commands");
+        std::ofstream(root + "/commands/shared.properties") << "name=Shared\naction=p,k.48\n";
+        std::ofstream(root + "/commands/layout.properties") << "name=Layout\naction=b,1\n";
+        std::ofstream(root + "/commands/toggle.properties") << "name=Toggle\naction=s\nsequence=kd.49,d.60000,ku.49\nrepeatmode=toggle\nrepeatdelay=10\n";
+        std::ofstream(root + "/bindings-0.properties") << "format=3\nG0=q,shared\nG1=q,shared\nG29=q,layout\nG2=q,toggle\nG3=q,../escape\n";
+        G13 device(nullptr); device.loadBindings();
+        assert(device.bank_targets[29] == 1 && device.bank_targets[30] == -1);
+        device.actions[0]->set(1); device.actions[0]->set(0);
+        device.actions[1]->set(1); device.actions[1]->set(0);
+        assert(contains(48, 1) && contains(48, 0));
+        device.actions[2]->set(1); device.actions[2]->set(0);
+        for (int i = 0; i < 200 && !contains(49, 1); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        assert(contains(49, 1) && !contains(49, 0)); // toggle survives physical release
+        device.actions[2]->set(1); device.actions[2]->set(0);
+        assert(contains(49, 0)); // second press cancels even during a long delay
+        device.actions[2]->set(1); device.actions[2]->set(0);
+        device.loadBindings(); // profile/bank reload cancels a toggled command
+        assert(contains(49, 0));
+        std::ofstream(root + "/commands/shared.properties") << "name=Changed\naction=c,42,50\n";
+        device.loadBindings();
+        device.actions[0]->set(1); device.actions[0]->set(0);
+        device.actions[1]->set(1); device.actions[1]->set(0);
+        assert(contains(50, 1) && contains(50, 0));
+    }
+    {
+        auto count = [](int code, int value) {
+            std::lock_guard<std::mutex> lock(eventsMutex);
+            return std::count(events.begin(), events.end(), std::tuple<int,int,int>{EV_KEY, code, value});
+        };
+        int before = count(51, 1);
+        auto repeat_started = std::chrono::steady_clock::now();
+        { MacroAction macro("kd.51,ku.51"); macro.setRepeats(3); macro.setRepeatDelay(10); macro.set(1); macro.set(0);
+          for (int i = 0; i < 200 && count(51, 1) < before + 3; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+        assert(count(51, 1) == before + 3 && count(51, 0) == before + 3);
+        assert(std::chrono::steady_clock::now() - repeat_started >= std::chrono::milliseconds(20));
+        before = count(52, 1);
+        MacroAction held("kd.52,ku.52"); held.setRepeats(1); held.setRepeatDelay(10); held.set(1);
+        for (int i = 0; i < 200 && count(52, 1) < before + 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        assert(count(52, 1) >= before + 2); held.set(0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        int stopped = count(52, 1); std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        assert(count(52, 1) == stopped && count(52, 0) == stopped);
+        held.set(1); held.set(0); held.set(1); // re-press during cancellation must restart
+        for (int i = 0; i < 200 && count(52, 1) == stopped; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        assert(count(52, 1) > stopped); held.set(0);
     }
     {
         ChordAction chord({42, 17});

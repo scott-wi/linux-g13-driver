@@ -1,6 +1,6 @@
 # Importing Windows G13 profiles
 
-Build and deploy both the driver and GUI from this version. Older installed drivers do not understand the profile selector or chord bindings. Building with `make all` does not change the installed driver.
+Build and deploy both the driver and GUI from this version. Format 3 is a breaking configuration change: older drivers and GUIs do not understand command references. See migration/rollback below. Building with `make all` does not change the installed driver.
 
 1. Open the new GUI and choose **Import…** below the profile list.
 2. Select one Logitech Gaming Software `.xml` export.
@@ -22,22 +22,40 @@ The importer reads active G13 assignments only, ignoring backup assignments and 
 Supported actions:
 
 - Standard keyboard keys, including modifiers, arrows, function keys F1–F12, and numeric keypad keys.
-- Key combinations such as Shift+W, held until the physical G13 button is released. The GUI displays imported chords; selecting a passthrough key or macro replaces them. A chord editor is not included yet.
-- Balanced key-down/key-up macros with delays up to 60 seconds per step. Single playback and repeat while held are supported, including repeat delays.
-- Text blocks with absent/`normal` playback, using printable US-keyboard characters, tab, and newline. They remain editable as Text macros; newline sends Enter. `hasdelay="true"` enables the exported character delay (0–60000 ms), otherwise it is zero. Text is limited to 4096 characters and is emitted as US key positions, so the active desktop keyboard layout affects the resulting characters. Use **Save text** after editing content/delay; press Enter to save a macro name. Macro-only changes require a layout/profile reload or driver restart.
+- Key combinations such as Shift+W, held until the physical G13 button is released, with an editable combination selector in the command dialog.
+- Balanced key-down/key-up macros with delays up to 60 seconds per step. Single playback, repeat while held, and toggle on/off are imported, with a separate repeat delay. Repeating single-keystroke commands are converted to sequences. The command dialog also supports fixed repeat counts.
+- Text blocks with absent/`normal` playback, using printable US-keyboard characters, tab, and newline. They remain editable as Text commands, including playback/repeat settings; newline sends Enter. `hasdelay="true"` enables the exported character delay (0–60000 ms), otherwise it is zero. Text is limited to 4096 characters and is emitted as US key positions, so the active desktop keyboard layout affects the resulting characters. Use **Edit command…** to change name, content, delay, and playback, then **Save command** to save. Command-only edits notify the driver through bank timestamps.
 - M1, M2, and M3 functions, imported as editable layout-switch bindings.
 - Joystick actions on G25–G29, imported as per-layout analog joystick mode with the stick press exposed as a gamepad button. The GUI's Joystick mode selector can switch a layout between analog axes and mapped direction keys.
 - Per-bank backlight colors.
 
 Printed G1–G22 map to internal indices 0–21. Logitech G23–G25 map to thumb buttons/joystick press (33–35). G26–G29 map clockwise from up to the driver's directional keys (36, 38, 39, 37). Validate these controls on your device as part of testing.
 
-Unsupported assigned actions are left unassigned and listed in the preview: all `mousefunction` actions (including middle click), DPI commands, function commands other than M1–M3, toggle repeat, repeating single-keystroke actions, unknown keys, non-US text characters, and unsupported macro events. The GUI's ability to choose mouse/media/system inputs manually does not mean the importer converts their Logitech equivalents. Lua scripts are never executed. Windows executable paths are saved as reference metadata and do not create Linux application matching rules.
+- Left/right/middle/back/forward mouse buttons, common media tasks (track navigation, play/pause, stop, mute, volume), and Copy/Paste/Cut hotkeys.
+
+The entire Windows command list is retained, including unassigned and hidden commands. Each command keeps its source GUID, attributes (including color, hidden/original/backup flags), and source command XML. Active assignments refer to stable command IDs rather than copying action data; equal action sequences with different Windows GUIDs remain distinct commands. Source XML is reference metadata, not a Windows XML export facility, and editing a local command does not rewrite that reference XML.
+
+Unsupported assigned actions remain unassigned and are listed in the import preview. Their command definitions are retained and marked unsupported in the command list, where they can be renamed or replaced with a supported action. Mouse-specific DPI/G-shift/mode-switch tasks, implicit `natural` commands, unknown keys, non-US text, unsupported macro events, and functions other than M1–M3 are not executed. Lua scripts are not executed. Windows executable paths remain reference metadata and do not create Linux matching rules. The 44 readable G13 exports in the local review corpus imported without unsupported active assignments; five malformed XML files and two exports without G13 assignments were rejected. Personal exports are not included in the repository.
 
 Only one profile per XML is accepted. Malformed XML, non-Logitech documents, ambiguous duplicate assignments, and exports without G13 assignments are rejected. XML DTDs/external entities are disabled; the source size limit is 4 MiB. Import leaves the source export unchanged.
 
+## Commands and editing
+
+Select a button on the preview, select a command in the right sidebar, and choose **Assign to button**. **Unassign button** clears only that assignment. **New command…** creates an independent command; **Edit command…** or a double-click opens the modal editor. Names appear on the preview, and editing one command updates every reference to it. Screen color and joystick mode remain per-layout controls. Switch joystick mode to **Mapped keys** to use directional key mappings.
+
+The command dialog supports keyboard/mouse/media inputs, key combinations (Ctrl-click to select several keys), recorded key events, multiline text, layout switches, and joystick commands. Macro playback can run once, while held, toggle on/off, or a fixed number of times. **Save command** saves the staged command; Cancel leaves it unchanged. Recording must stop before saving. Unassign a command from M1–M3 before deleting it; any unused compatibility-bank references are cleared on deletion.
+
+## Configuration migration and rollback
+
+On first GUI launch, existing root-level and named profiles migrate automatically to `format=3`. There is no device/service restart or installation as part of migration. Existing format-2 assignments, layouts, colors, joystick mode, sequences, text, and names are preserved. Earlier implicit physical M-key defaults are materialized as before. Shared legacy bindings become shared commands, while assignments of the same macro with different repeat modes receive separate commands. Unassigned legacy macros remain available. Definitions are published before references; an interrupted migration resumes without duplicating commands.
+
+Each original bank is backed up once as `bindings-N.properties.pre-commands` in its profile directory. Original `macro-N.properties` files remain in place. New profiles and XML imports use command files rather than legacy macro slots. Configuration changes made after migration exist only in the new command model.
+
+For rollback, close the new GUI, stop the driver, restore the desired older release, and restore each affected bank from its `.pre-commands` backup. Keep command files if you intend to upgrade again; they can be archived with the profile directory. Restoring an old bank discards its later assignment edits, and old releases cannot use later command edits. Backups are local configuration data, not release artifacts. Deployment itself does not migrate configuration; migration runs when the GUI opens.
+
 ## Storage and testing
 
-Profiles live in `$XDG_CONFIG_HOME/g13/profiles/<UUID>/` (normally `~/.config/g13/profiles/`). Each has four binding files, its own macro collection, `profile.properties`, and an optional normalized 128-pixel `profile-icon.png`. The root-level legacy files remain intact. `default-profile` and `persistent-profile` contain stable IDs and are replaced atomically.
+Profiles live in `$XDG_CONFIG_HOME/g13/profiles/<UUID>/` (normally `~/.config/g13/profiles/`). Each has four binding files, its own `commands/` collection, `profile.properties`, and an optional normalized 128-pixel `profile-icon.png`. The root-level legacy files remain intact. `default-profile` and `persistent-profile` contain stable IDs and are replaced atomically.
 
 The driver resolves selection in this order: persistent profile; first alphabetically named profile whose configured executable is running; designated default; legacy Default. It examines `/proc/<pid>/exe` and command-line basenames, which covers native programs and many Wine/Proton launches. Matching is exact and case-sensitive. This is running-process detection, not foreground-window detection. If several configured applications run together, alphabetical profile order is deterministic.
 
