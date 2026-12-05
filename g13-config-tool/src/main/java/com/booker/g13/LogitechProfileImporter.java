@@ -78,13 +78,13 @@ public final class LogitechProfileImporter {
                 String context = assignment.getAttribute("contextid");
                 String state = assignment.getAttribute("shiftstate");
                 String label = "M" + state + " " + context;
+                Element macro = definitions.get(assignment.getAttribute("macroguid"));
                 try {
                     int bank = Integer.parseInt(state) - 1;
                     int key = contextKey(context);
                     if (bank < 0 || bank > 2 || key < 0) throw new IllegalArgumentException("unsupported button or bank");
                     if (!seen.add(bank + ":" + key)) throw new IOException("Duplicate active assignment: " + label);
                     String guid = assignment.getAttribute("macroguid");
-                    Element macro = definitions.get(guid);
                     if (macro == null) throw new IllegalArgumentException("missing action " + guid);
                     String binding = converted.get(guid);
                     if (binding == null) {
@@ -98,7 +98,10 @@ public final class LogitechProfileImporter {
                     } else banks[bank].setProperty("G" + key, binding);
                     accepted.put(bank + ":" + key, guid);
                     count++;
-                } catch (IllegalArgumentException e) { warnings.add(label + ": " + e.getMessage() + "; left unassigned."); }
+                } catch (IllegalArgumentException e) {
+                    warnings.add(label + ": " + e.getMessage() + "; left unassigned."
+                            + (macro == null ? "" : "\nOriginal command: " + sourceXml(macro)));
+                }
             }
         }
         if (!hasG13) throw new IOException("This export contains no G13 assignments.");
@@ -190,19 +193,15 @@ public final class LogitechProfileImporter {
             if (codes.size() == 1) return "p,k." + codes.get(0);
             return "c," + String.join(",", codes.stream().map(String::valueOf).toList());
         }
-        if (type.equals("mousefunction") || type.equals("media") || type.equals("hotkeys")) {
-            List<Element> tasks = children(action, "do");
-            if (tasks.size() != 1) throw new IllegalArgumentException("invalid " + type);
+        if (Set.of("mousefunction", "media", "hotkeys", "function").contains(type)) {
+            List<Element> tasks = children(action, null);
+            if (tasks.size() != 1 || !"do".equals(tasks.get(0).getLocalName())
+                    || !children(tasks.get(0), null).isEmpty())
+                throw new IllegalArgumentException("invalid " + type);
             String task = tasks.get(0).getAttribute("task").toLowerCase(Locale.ROOT);
-            String binding = switch (task) {
-                case "leftclick" -> "p,k.272"; case "rightclick" -> "p,k.273";
-                case "middleclick" -> "p,k.274"; case "back" -> "p,k.275"; case "forward" -> "p,k.276";
-                case "nexttrack" -> "p,k.163"; case "previoustrack" -> "p,k.165";
-                case "playpause" -> "p,k.164"; case "stop" -> "p,k.166";
-                case "mute" -> "p,k.113"; case "volumeup" -> "p,k.115"; case "volumedown" -> "p,k.114";
-                case "copy" -> "c,29,46"; case "paste" -> "c,29,47"; case "cut" -> "c,29,45";
-                default -> throw new IllegalArgumentException("unsupported " + type + ": " + task);
-            };
+            String binding = taskBinding(type, task);
+            if (type.equals("function") && (repeat.equals("pressed") || repeat.equals("toggle")))
+                throw new IllegalArgumentException("function actions cannot repeat");
             if (repeat.equals("pressed") || repeat.equals("toggle")) {
                 List<String> sequence = new ArrayList<>();
                 String keys = binding.startsWith("p,k.") ? binding.substring(4) : binding.substring(2);
@@ -212,17 +211,6 @@ public final class LogitechProfileImporter {
                 return sequenceMacro(macro, macros, String.join(",", sequence));
             }
             return binding;
-        }
-        if (type.equals("function")) {
-            if (repeat.equals("pressed") || repeat.equals("toggle")) throw new IllegalArgumentException("layout functions cannot repeat");
-            List<Element> commands = children(action, "do");
-            if (commands.size() != 1) throw new IllegalArgumentException("invalid function action");
-            return switch (commands.get(0).getAttribute("task").toUpperCase(Locale.ROOT)) {
-                case "M1" -> "b,0";
-                case "M2" -> "b,1";
-                case "M3" -> "b,2";
-                default -> throw new IllegalArgumentException("unsupported function: " + commands.get(0).getAttribute("task"));
-            };
         }
         if (type.equals("joystick")) {
             if (repeat.equals("pressed") || repeat.equals("toggle")) throw new IllegalArgumentException("joystick actions cannot repeat");
@@ -251,6 +239,39 @@ public final class LogitechProfileImporter {
         }
         if (!held.isEmpty() || sequence.isEmpty()) throw new IllegalArgumentException("empty or unbalanced key macro");
         return sequenceMacro(macro, macros, String.join(",", sequence));
+    }
+
+    /** Explicit LGS task allowlist; never interpret task names or Windows command strings. */
+    private static String taskBinding(String type, String task) {
+        String binding = switch (type) {
+            case "mousefunction" -> switch (task) {
+                case "leftclick" -> "p,k.272"; case "rightclick" -> "p,k.273";
+                case "middleclick" -> "p,k.274"; case "back" -> "p,k.275"; case "forward" -> "p,k.276";
+                default -> null;
+            };
+            case "media" -> switch (task) {
+                case "nexttrack" -> "p,k.163"; case "previoustrack" -> "p,k.165";
+                case "playpause" -> "p,k.164"; case "stop" -> "p,k.166";
+                case "mute" -> "p,k.113"; case "volumeup" -> "p,k.115"; case "volumedown" -> "p,k.114";
+                default -> null;
+            };
+            case "hotkeys" -> switch (task) {
+                case "copy" -> "c,29,46"; case "paste" -> "c,29,47"; case "cut" -> "c,29,45";
+                case "undo" -> "c,29,44"; case "redo" -> "c,29,42,44";
+                case "closewindow" -> "c,56,62";
+                case "zoomin" -> "c,29,13"; case "zoomout" -> "c,29,12"; case "defaultzoom" -> "c,29,11";
+                default -> null;
+            };
+            case "function" -> switch (task) {
+                case "m1" -> "b,0"; case "m2" -> "b,1"; case "m3" -> "b,2";
+                case "email" -> "p,k.155"; case "web" -> "p,k.150";
+                case "mediaplayer" -> "p,k.226"; case "calculator" -> "p,k.140"; case "mycomputer" -> "p,k.157";
+                default -> null;
+            };
+            default -> null;
+        };
+        if (binding == null) throw new IllegalArgumentException("unsupported " + type + ": " + task);
+        return binding;
     }
 
     private static String sequenceMacro(Element macro, List<Properties> macros, String sequence) {

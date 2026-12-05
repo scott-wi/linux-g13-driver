@@ -253,6 +253,38 @@ int main(int argc, char** argv) {
         assert(device.profile_directory == dir && contains(97, 0) && contains(17, 0));
         std::ofstream(root + "/persistent-profile") << "default\n";
     }
+    // Imported format-3 bank commands follow the physical M-key transition even
+    // with a chord held and a macro waiting in a long delay.
+    for (int switch_key : {G13_KEY_G1, G13_KEY_M2}) for (const char* mode : {"pressed", "toggle"}) {
+        std::ofstream(root + "/commands/switch.properties") << "action=b,1\n";
+        std::ofstream(root + "/commands/chord.properties") << "action=c,29,44\n";
+        std::ofstream(root + "/commands/running.properties")
+            << "action=s\nsequence=kd.18,d.60000,ku.18\nrepeatmode=" << mode << "\n";
+        std::ofstream(root + "/bindings-0.properties")
+            << "format=3\nG0=q,switch\nG30=q,switch\nG1=q,chord\nG2=q,running\n";
+        std::ofstream(root + "/bindings-1.properties") << "format=3\nG1=p,k.32\n";
+        { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); }
+        G13 device(nullptr); device.loadBindings();
+        unsigned char held[5] = {}, released[5] = {};
+        held[0] = (1 << G13_KEY_G2) | (1 << G13_KEY_G3);
+        device.parse_key(G13_KEY_G2, held);
+        device.parse_key(G13_KEY_G3, held);
+        if (std::string(mode) == "toggle") device.parse_key(G13_KEY_G3, released);
+        for (int i = 0; i < 200 && !contains(18, 1); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        assert(contains(29, 1) && contains(44, 1) && contains(18, 1) && !contains(18, 0));
+        held[switch_key / 8] |= 1 << (switch_key % 8);
+        auto started = std::chrono::steady_clock::now();
+        device.parse_key(switch_key, held);
+        assert(device.bindings == 1 && contains(29, 0) && contains(44, 0) && contains(18, 0));
+        assert(std::chrono::steady_clock::now() - started < std::chrono::milliseconds(200));
+        device.parse_key(switch_key, released);
+        device.parse_key(G13_KEY_G2, released);
+        device.parse_key(G13_KEY_G3, released);
+        assert(!contains(32, 1)); // releasing an old binding must not press its replacement
+        device.parse_key(G13_KEY_G2, held);
+        device.parse_key(G13_KEY_G2, released);
+        assert(contains(32, 1) && contains(32, 0));
+    }
     {
         auto count = [](int code, int value) {
             std::lock_guard<std::mutex> lock(eventsMutex);

@@ -155,10 +155,87 @@ public class ProfileImportTest {
                 "quoted Windows paths must normalize to an executable basename");
     }
 
+    static void checkFunctionTasks() throws Exception {
+        // Synthetic fixtures use the exported LGS task spellings, never personal profiles.
+        String[][] mappings = {
+            {"function", "M1", "b,0"}, {"function", "M2", "b,1"}, {"function", "M3", "b,2"},
+            {"function", "email", "p,k.155"}, {"function", "web", "p,k.150"},
+            {"function", "mediaplayer", "p,k.226"}, {"function", "calculator", "p,k.140"},
+            {"function", "mycomputer", "p,k.157"},
+            {"hotkeys", "copy", "c,29,46"}, {"hotkeys", "paste", "c,29,47"},
+            {"hotkeys", "cut", "c,29,45"}, {"hotkeys", "undo", "c,29,44"},
+            {"hotkeys", "redo", "c,29,42,44"}, {"hotkeys", "closewindow", "c,56,62"},
+            {"hotkeys", "zoomin", "c,29,13"}, {"hotkeys", "zoomout", "c,29,12"},
+            {"hotkeys", "defaultzoom", "c,29,11"},
+            {"media", "nexttrack", "p,k.163"}, {"media", "previoustrack", "p,k.165"},
+            {"media", "playpause", "p,k.164"}, {"media", "stop", "p,k.166"},
+            {"media", "mute", "p,k.113"}, {"media", "volumeup", "p,k.115"}, {"media", "volumedown", "p,k.114"},
+            {"mousefunction", "leftclick", "p,k.272"}, {"mousefunction", "rightclick", "p,k.273"},
+            {"mousefunction", "middleclick", "p,k.274"}, {"mousefunction", "back", "p,k.275"},
+            {"mousefunction", "forward", "p,k.276"}
+        };
+        ProfileStore store = new ProfileStore(fixture.getParent().resolve("task-storage"));
+        for (String[] mapping : mappings) {
+            String type = mapping[0], task = mapping[1], expected = mapping[2];
+            String body = "<" + type + " xmlns='http://www.logitech.com/Cassandra/2010.1/Macros/"
+                    + Character.toUpperCase(type.charAt(0)) + type.substring(1) + "'><do task='" + task + "'/></" + type + ">";
+            String command = "<macro guid='task' name='Task'>" + body + "</macro>";
+            var result = read(export(command, assignment("G1", 1, "task", false)
+                    + assignment("G2", 2, "task", false) + assignment("G3", 3, "task", false)));
+            check(result.importedAssignments() == 3 && result.commands().size() == 4, "lost task " + task);
+            for (int bank = 0; bank < 3; bank++)
+                check(expected.equals(action(result, bank, "G" + bank)), "incorrect conversion " + type + "/" + task);
+            var saved = store.save(result);
+            check(expected.equals(savedAction(store.directory(saved), 0, "G0")), "task persistence " + task);
+            for (String mode : List.of("pressed", "toggle")) {
+                var repeated = read(export(command.replace("name='Task'", "name='Task' repeatmode='" + mode + "' repeatdelay='25'"),
+                        assignment("G1", 1, "task", false)));
+                if (type.equals("function")) {
+                    check(repeated.importedAssignments() == 0 && action(repeated, 0, "G0") == null,
+                            "repeating function accepted: " + task);
+                } else {
+                    check(repeated.importedAssignments() == 1, "repeat rejected: " + task);
+                    String codes = expected.startsWith("p,k.") ? expected.substring(4) : expected.substring(2);
+                    List<String> events = new ArrayList<>();
+                    String[] keys = codes.split(",");
+                    for (String code : keys) events.add("kd." + code);
+                    for (int i = keys.length - 1; i >= 0; i--) events.add("ku." + keys[i]);
+                    var macro = repeated.macros().get(0);
+                    check(String.join(",", events).equals(macro.getProperty("sequence"))
+                            && "25".equals(macro.getProperty("repeatdelay"))
+                            && ("m,0," + (mode.equals("pressed") ? 1 : -1)).equals(action(repeated, 0, "G0")),
+                            "repeat lost keys/order/delay: " + task);
+                }
+            }
+        }
+        for (String body : List.of("<hotkeys><do task='maxwindow'/></hotkeys>",
+                "<hotkeys><do task='minwindow'/></hotkeys>", "<hotkeys><do task='showdesktop'/></hotkeys>",
+                "<function><do task='cycle_brightness'/></function>", "<function><do task='unknown'/></function>",
+                "<function><do task='calc.exe &amp; echo unsafe'/></function>",
+                "<function><do task='M1'/><do task='M2'/></function>",
+                "<function><do task='email'/><command>unsafe</command></function>",
+                "<function><do task='email'><command>unsafe</command></do></function>",
+                "<media><do task='copy'/></media>", "<hotkeys><do task='email'/></hotkeys>")) {
+            var result = read(export("<macro guid='bad' name='Original action'>" + body + "</macro>",
+                    assignment("G1", 1, "bad", false)));
+            Properties command = result.commands().get(0);
+            check(result.importedAssignments() == 0 && action(result, 0, "G0") == null
+                    && "unsupported".equals(command.getProperty("action")), "unsupported task assigned: " + body);
+            String xml = command.getProperty("source.xml");
+            check(command.containsKey("unsupported") && xml.contains("task=")
+                    && result.warnings().get(0).contains(xml) && result.warnings().get(0).contains("Original action"),
+                    "preview lost original action: " + body);
+            var saved = store.save(result);
+            check(CommandStore.load(store.directory(saved)).stream().anyMatch(c -> xml.equals(c.getProperty("source.xml"))
+                    && "unsupported".equals(c.getProperty("action"))), "storage lost unsupported original action");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         checkRunningApplications(Path.of(args[0]).resolve("picker-proc"));
         Path temp = Path.of(args[0]);
         fixture = temp.resolve("fixture.xml");
+        checkFunctionTasks();
         String key = "<macro guid='key' name='Forward'><keystroke><key value='W'/></keystroke></macro>";
         String chord = "<macro guid='chord' name='Sprint'><keystroke><modifier value='LSHIFT'/><key value='W'/></keystroke></macro>";
         String macro = "<macro guid='macro' name='Repeat' repeatmode='pressed' repeatdelay='50'><multikey><key value='E' direction='down'/><delay milliseconds='10'/><key value='E' direction='up'/></multikey></macro>";
