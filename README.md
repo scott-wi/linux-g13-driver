@@ -196,6 +196,6 @@ See [Release deployment](docs/releases.md) for the system-wide equivalents.
 
 ### Windows profile import
 
-Import one Logitech Gaming Software XML export at a time into a separate named profile. Supported assignments include keys, held modifier chords, balanced key macros, US-keyboard text blocks, M1–M3 layout switches, and analog joystick actions. Existing root-level configuration remains available as **Default (existing bindings)**.
+Import a Logitech Gaming Software XML export or a folder of exports, including multi-profile XML files, into separate named profiles. Review per-profile warnings/errors and choose whether to copy or skip repeated Windows profiles; cancellation keeps completed imports. Supported assignments include keys, held modifier chords, balanced key macros, US-keyboard text blocks, M1–M3 layout switches, and analog joystick actions. Existing root-level configuration remains available as **Default (existing bindings)**.
 
-Mouse buttons, common media tasks, and Copy/Paste/Cut also import. The command list retains unassigned Windows commands and source metadata. Folder import, mouse-specific DPI/G-shift tasks, and Lua execution remain unimplemented. See [the import guide](docs/profile-import.md) for exact support and [the issue audit](docs/issue-audit.md) for remaining work.
+Mouse buttons, common media tasks, and Copy/Paste/Cut also import. The command list retains unassigned Windows commands and source metadata. Mouse-specific DPI/G-shift tasks and Lua execution remain unimplemented. See [the import guide](docs/profile-import.md) for exact support and [the issue audit](docs/issue-audit.md) for remaining work.

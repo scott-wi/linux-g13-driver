@@ -316,6 +316,15 @@ public final class ProfileStore {
         } finally { deleteTree(pending); }
     }
 
+    Set<String> importedSourceGuids() throws IOException {
+        Set<String> result = new HashSet<>();
+        for (Profile profile : list()) {
+            String guid = readMetadata(directory(profile)).getProperty("source.guid", "");
+            if (!guid.isBlank()) result.add(guid);
+        }
+        return result;
+    }
+
     private static void deleteTree(Path directory) throws IOException {
         if (!Files.exists(directory)) return;
         try (var files = Files.walk(directory)) {

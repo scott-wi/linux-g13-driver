@@ -4,12 +4,14 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.function.BooleanSupplier;
+import java.util.concurrent.CancellationException;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.w3c.dom.*;
 import org.xml.sax.SAXException;
 
-/** Read-only conversion, independent of Swing and storage for future batch import. */
+/** Read-only single/batch conversion, independent of Swing and storage. */
 public final class LogitechProfileImporter {
     private static final String NS = "http://www.logitech.com/Cassandra/2010.7/Profile";
     private static final String DEVICE = "Logitech.Gaming.LeftHandedController";
@@ -18,7 +20,44 @@ public final class LogitechProfileImporter {
                          int importedAssignments, List<Properties> commands) {}
 
     public static Result read(Path source) throws IOException {
-        if (Files.size(source) > 4 * 1024 * 1024) throw new IOException("Profile exceeds the 4 MiB limit.");
+        var profiles = parseProfiles(readSource(source));
+        if (profiles.size() != 1) throw new IOException("Select an export containing exactly one profile.");
+        return convert(profiles.get(0));
+    }
+
+    record ProfileResult(int index, String name, Result result, String error) {}
+    record Export(String fingerprint, List<ProfileResult> profiles) {}
+
+    static Export readExport(Path source, BooleanSupplier cancelled) throws IOException {
+        byte[] bytes = readSource(source);
+        var profiles = parseProfiles(bytes);
+        List<ProfileResult> results = new ArrayList<>();
+        for (int index = 0; index < profiles.size(); index++) {
+            if (cancelled.getAsBoolean()) throw new CancellationException();
+            Element profile = profiles.get(index);
+            String name = profile.getAttribute("name");
+            try { results.add(new ProfileResult(index, name, convert(profile), "")); }
+            catch (IOException | IllegalArgumentException error) {
+                results.add(new ProfileResult(index, name, null, error.getMessage()));
+            }
+        }
+        try {
+            String fingerprint = HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+            return new Export(fingerprint, List.copyOf(results));
+        } catch (java.security.NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
+    }
+
+    private static byte[] readSource(Path source) throws IOException {
+        int limit = 4 * 1024 * 1024;
+        if (Files.size(source) > limit) throw new IOException("Profile exceeds the 4 MiB limit.");
+        try (var input = Files.newInputStream(source)) {
+            byte[] bytes = input.readNBytes(limit + 1);
+            if (bytes.length > limit) throw new IOException("Profile exceeds the 4 MiB limit.");
+            return bytes;
+        }
+    }
+
+    private static List<Element> parseProfiles(byte[] bytes) throws IOException {
         try {
             var factory = DocumentBuilderFactory.newInstance();
             factory.setNamespaceAware(true);
@@ -34,13 +73,13 @@ public final class LogitechProfileImporter {
                 @Override public void error(org.xml.sax.SAXParseException e) throws SAXException { throw e; }
             });
             Document doc;
-            try (var input = Files.newInputStream(source)) { doc = builder.parse(input); }
+            try (var input = new java.io.ByteArrayInputStream(bytes)) { doc = builder.parse(input); }
             Element root = doc.getDocumentElement();
             if (!NS.equals(root.getNamespaceURI()) || !"profiles".equals(root.getLocalName()))
                 throw new IOException("This is not a Logitech Gaming Software profile export.");
             var profiles = children(root, "profile");
-            if (profiles.size() != 1) throw new IOException("Select an export containing exactly one profile.");
-            return convert(profiles.get(0));
+            if (profiles.isEmpty()) throw new IOException("This export contains no profiles.");
+            return profiles;
         } catch (javax.xml.parsers.ParserConfigurationException | SAXException | IllegalArgumentException e) {
             throw new IOException("Cannot read Logitech XML: " + e.getMessage(), e);
         }

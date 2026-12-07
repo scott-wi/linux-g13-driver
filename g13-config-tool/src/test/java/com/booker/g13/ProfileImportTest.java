@@ -298,6 +298,7 @@ public class ProfileImportTest {
         checkRunningApplications(Path.of(args[0]).resolve("picker-proc"));
         Path temp = Path.of(args[0]);
         fixture = temp.resolve("fixture.xml");
+        ProfileBatchImportTest.run(temp.resolve("batch"));
         checkFunctionTasks();
         checkWarningLimits();
         String key = "<macro guid='key' name='Forward'><keystroke><key value='W'/></keystroke></macro>";
