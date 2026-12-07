@@ -26,9 +26,9 @@ The importer reads active G13 assignments only, ignoring backup assignments and 
 
 Supported actions:
 
-- Standard keyboard keys, including modifiers, arrows, function keys F1–F12, and numeric keypad keys.
+- Standard keyboard keys, including modifiers, arrows, function keys F1–F24, numeric keypad keys, and verified media-key tokens. See the [key/event mapping](windows-key-events.md) for aliases, locations, and rejection rules.
 - Key combinations such as Shift+W, held until the physical G13 button is released, with an editable combination selector in the command dialog.
-- Balanced key-down/key-up macros with delays up to 60 seconds per step. Single playback, repeat while held, and toggle on/off are imported, with a separate repeat delay. Repeating single-keystroke commands are converted to sequences. The command dialog also supports fixed repeat counts.
+- Balanced keyboard and verified left/right mouse-button down/up macros with delays up to 60 seconds per step. Single playback, repeat while held, and toggle on/off are imported, with a separate repeat delay. Repeating single-keystroke commands are converted to sequences. The command dialog also supports fixed repeat counts.
 - Text blocks with absent/`normal` playback, using printable US-keyboard characters, tab, and newline. They remain editable as Text commands, including playback/repeat settings; newline sends Enter. `hasdelay="true"` enables the exported character delay (0–60000 ms), otherwise it is zero. Text is limited to 4096 characters and is emitted as US key positions, so the active desktop keyboard layout affects the resulting characters. Use **Edit command…** to change name, content, delay, and playback, then **Save command** to save. Command-only edits notify the driver through bank timestamps.
 - M1, M2, and M3 functions, imported as editable layout-switch bindings. Email, web, media player, calculator, and My Computer functions emit Linux application-launch keys; desktop bindings determine which application opens.
 - Joystick actions on G25–G29, imported as per-layout analog joystick mode with the stick press exposed as a gamepad button. The GUI's Joystick mode selector can switch a layout between analog axes and mapped direction keys.

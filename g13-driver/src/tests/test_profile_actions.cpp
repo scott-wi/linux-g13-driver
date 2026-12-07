@@ -365,6 +365,16 @@ int main(int argc, char** argv) {
         assert(contains(18, 1));
     } // must interrupt long delay and balance pressed key
     assert(contains(18, 0));
+    {
+        { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); }
+        {
+            MacroAction macro("kd.97,kd.272,kd.273,d.60000,ku.273,ku.272,ku.97");
+            macro.set(1);
+            for (int i = 0; i < 200 && !contains(273, 1); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            assert(contains(97, 1) && contains(272, 1) && contains(273, 1));
+        }
+        assert(contains(97, 0) && contains(272, 0) && contains(273, 0));
+    }
     for (int i = 0; i < 200; ++i) {
         MacroAction macro("kd.30,d.1,ku.30");
         macro.setRepeats(1);
