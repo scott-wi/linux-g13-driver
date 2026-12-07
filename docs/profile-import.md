@@ -24,6 +24,19 @@ Selecting a profile in the left list changes which profile is being edited; it d
 
 The importer reads active G13 assignments only, ignoring backup assignments and mappings belonging to mice, keyboards, or headsets. Windows M1–M3 become layouts 0–2; the fourth binding file is retained for storage compatibility and has metadata/default layout-switch entries, but no imported Windows assignments. Imported profiles explicitly map physical M1–M3 to the corresponding layouts, while all M buttons and MR remain available for reassignment. Other unspecified assignments remain unassigned rather than guessing Logitech's implicit defaults.
 
+New imports also retain the entire selected `<profile>` subtree in UTF-8
+`profiles/<UUID>/source-profile.xml`. It preserves Lua text, backup/active assignment
+records, original flags, sparse banks, unsupported settings and other-device
+records as reference data. This is serialized XML, not a byte-for-byte export:
+formatting, namespace declarations and attribute order can change. The original
+export is untouched. Copies retain an independent copy of this file; edits to
+commands/layouts do not rewrite the reference. It is separate from frequently
+read runtime metadata, and neither the GUI nor native driver executes it or uses
+its backup records as effective mappings. Existing imported profiles cannot
+recover discarded source automatically; import the original export again to
+retain it. See [source compatibility](source-compatibility.md) for remaining
+Lua/inheritance work.
+
 Supported actions:
 
 - Standard keyboard keys, including modifiers, arrows, function keys F1–F12, and numeric keypad keys.

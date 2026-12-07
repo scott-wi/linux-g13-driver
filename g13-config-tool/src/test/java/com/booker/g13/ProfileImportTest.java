@@ -298,6 +298,7 @@ public class ProfileImportTest {
         checkRunningApplications(Path.of(args[0]).resolve("picker-proc"));
         Path temp = Path.of(args[0]);
         fixture = temp.resolve("fixture.xml");
+        ProfileSourceTest.run(temp.resolve("source-reference"));
         ProfileMouseImportTest.run(temp.resolve("mouse"));
         checkFunctionTasks();
         checkWarningLimits();

@@ -157,6 +157,7 @@ public final class ProfileStore {
                 }
             }
             copyIfPresent(sourceDirectory, pending, "profile-icon.png");
+            copyIfPresent(sourceDirectory, pending, "source-profile.xml");
             Properties metadata = readMetadata(sourceDirectory);
             metadata.setProperty("name", name);
             write(pending.resolve("profile.properties"), metadata);
@@ -308,6 +309,10 @@ public final class ProfileStore {
             for (int i = 0; i < result.windowsTargets().size(); i++) metadata.setProperty("windows.target." + i, result.windowsTargets().get(i));
             for (int i = 0; i < result.warnings().size(); i++) metadata.setProperty("import.warning." + i, result.warnings().get(i));
             write(pending.resolve("profile.properties"), metadata);
+            // Reference data stays outside metadata scanned by the native driver.
+            // Never load or execute the retained script/assignment source.
+            if (!result.sourceProfileXml().isEmpty())
+                Files.writeString(pending.resolve("source-profile.xml"), result.sourceProfileXml(), java.nio.charset.StandardCharsets.UTF_8);
             for (Properties command : result.commands())
                 CommandStore.atomic(pending.resolve("commands").resolve(command.getProperty("id") + ".properties"), command);
             CommandStore.migrate(pending);
