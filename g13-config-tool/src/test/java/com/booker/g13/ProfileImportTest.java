@@ -299,6 +299,7 @@ public class ProfileImportTest {
         Path temp = Path.of(args[0]);
         fixture = temp.resolve("fixture.xml");
         ProfileTextEdgeTest.run(temp.resolve("text-edge"));
+        ProfileMouseImportTest.run(temp.resolve("mouse"));
         checkFunctionTasks();
         checkWarningLimits();
         String key = "<macro guid='key' name='Forward'><keystroke><key value='W'/></keystroke></macro>";
