@@ -145,6 +145,10 @@ run an unlimited repair loop.
 
 ## What a passing run establishes
 
+The [2026-12-07 record](validation/2026-12-07-containers.md) documents twelve
+passing build/test and clean-runtime target pairs, exact versions and source
+snapshot provenance. It also states the checks that were not performed.
+
 The build stage installs build prerequisites, runs `make all` and `make test`, and
 exports a real release archive. The existing tests cover synthetic deployment
 upgrades/rollback and conflicts, downloader behavior, Java storage/import/headless

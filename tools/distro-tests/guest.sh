@@ -16,6 +16,7 @@ case "$target" in
             echo "Wrong platform: requested $target, found $actual_id $actual_version" >&2; exit 1;
         } ;;
     arch) [[ $actual_id == arch ]] ;;
+    opensuse-tumbleweed) [[ $actual_id == opensuse-tumbleweed ]] ;;
     opensuse-leap-*) [[ $actual_id == opensuse-leap && $actual_version == "${target##*-}" ]] ;;
     cachyos)
         # The official generic CachyOS image derives from Arch and may retain ID=arch.
