@@ -530,6 +530,12 @@ public class MacroEditorPanel extends JPanel {
                                 setText(JavaToLinuxKeymapping.cKeyCodeToString(code));
                                 setIcon(UP_ICON);
                                 break;
+                            case "wv":
+                                setText(code > 0 ? "Scroll up" : "Scroll down"); setIcon(null);
+                                break;
+                            case "wh":
+                                setText(code > 0 ? "Scroll right" : "Scroll left"); setIcon(null);
+                                break;
                             default: // Unknown type
                                 setIcon(null);
                         }

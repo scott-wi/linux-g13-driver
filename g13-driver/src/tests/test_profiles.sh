@@ -24,3 +24,6 @@ if command -v dbus-daemon >/dev/null 2>&1; then
 else
     echo 'Private D-Bus integration not run: dbus-daemon unavailable; pure foreground-state tests passed.'
 fi
+"${CXX:-c++}" -std=c++17 -pthread -I"$source_dir/cpp" "$source_dir/tests/test_output.cpp" \
+    "$source_dir/cpp/Output.cpp" -Wl,--wrap=access -Wl,--wrap=open -Wl,--wrap=ioctl -Wl,--wrap=write -Wl,--wrap=close -o "$temp/test-output"
+timeout 10 "$temp/test-output"
