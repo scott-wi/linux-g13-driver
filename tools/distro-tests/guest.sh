@@ -16,13 +16,18 @@ case "$target" in
             echo "Wrong platform: requested $target, found $actual_id $actual_version" >&2; exit 1;
         } ;;
     arch) [[ $actual_id == arch ]] ;;
+    opensuse-tumbleweed) [[ $actual_id == opensuse-tumbleweed ]] ;;
+    opensuse-leap-*) [[ $actual_id == opensuse-leap && $actual_version == "${target##*-}" ]] ;;
     cachyos)
         # The official generic CachyOS image derives from Arch and may retain ID=arch.
         [[ $actual_id == arch || $actual_id == cachyos ]]
         grep -q '^\[cachyos\]$' /etc/pacman.conf
         pacman -Q cachyos-keyring ;;
 esac
-run_pacman() {
+run_pacman() (
+    # Some distro hooks consume pacman's root-relative target paths directly.
+    # Do not make their result depend on the source checkout's working directory.
+    cd /
     local transaction_log=/output/$stage-transactions.log
     LC_ALL=C pacman "$@" 2>&1 | tee -a "$transaction_log"
     # pacman may return zero even when required post-install scripts failed.
@@ -30,7 +35,7 @@ run_pacman() {
         echo 'Package hooks failed; this environment is not ready for validation' >&2
         return 1
     fi
-}
+)
 # Package names outside Fedora are experimental: failures are test results, not
 # grounds to bypass missing dependency checks or claim distribution support.
 case "$target" in
@@ -41,16 +46,24 @@ case "$target" in
         else
             dnf install -y "${common[@]}" 'java >= 17' libusb1 gtk3 libappindicator-gtk3
         fi ;;
-    debian-12|ubuntu-24.04|ubuntu-26.04|ubuntu-26.10)
+    debian-12|debian-13|ubuntu-24.04|ubuntu-26.04|ubuntu-26.10)
         export DEBIAN_FRONTEND=noninteractive
         apt-get update
         common=(tar gzip findutils diffutils curl jq ca-certificates)
+        build_java=openjdk-17-jdk runtime_java=openjdk-17-jre
+        if [[ $target == debian-13 ]]; then build_java=default-jdk runtime_java=default-jre; fi
         if [[ $stage == build ]]; then
-            apt-get install -y "${common[@]}" git build-essential cmake pkg-config libusb-1.0-0-dev libgtk-3-dev libappindicator3-dev maven openjdk-17-jdk
+            apt-get install -y "${common[@]}" git build-essential cmake pkg-config libusb-1.0-0-dev libgtk-3-dev libappindicator3-dev maven "$build_java"
         else
-            apt-get install -y "${common[@]}" openjdk-17-jre libusb-1.0-0 libgtk-3-0 libappindicator3-1
+            apt-get install -y "${common[@]}" "$runtime_java" libusb-1.0-0 libgtk-3-0 libappindicator3-1
         fi ;;
     arch|cachyos)
+        if [[ $target == arch ]]; then
+            # Minimal official images have no boot-time pacman key initialization.
+            # Initialize only this container's keyring; signature checks stay enabled.
+            pacman-key --init
+            pacman-key --populate archlinux
+        fi
         if [[ $target == cachyos ]]; then
             # This image's pacman refuses hooks when nested network namespaces
             # are denied by rootless Podman. Change only its disposable config;
@@ -78,11 +91,33 @@ case "$target" in
                 for package in base-devel gcc; do
                     if pacman -Q "$package" >/dev/null 2>&1; then remove+=("$package"); fi
                 done
-                if ((${#remove[@]})); then run_pacman -Rns --noconfirm "${remove[@]}"; fi
+                if ((${#remove[@]})); then
+                    # The generic image strips documentation but keeps package
+                    # manifests. Its info-index removal hook needs those files.
+                    # Restore only affected installed packages before removal;
+                    # keep their dependency reason so recursive cleanup works.
+                    removal_list=$(pacman -Rs --print-format '%n' "${remove[@]}")
+                    repair=()
+                    while IFS= read -r package; do
+                        while IFS= read -r file; do
+                            if [[ $file == /usr/share/info/* && $file != */ && ! -e $file ]]; then
+                                repair+=("$package"); break
+                            fi
+                        done < <(pacman -Qlq "$package")
+                    done <<< "$removal_list"
+                    if ((${#repair[@]})); then run_pacman -S --asdeps --noconfirm "${repair[@]}"; fi
+                    run_pacman -Rns --noconfirm "${remove[@]}"
+                fi
             fi
         fi ;;
-    opensuse-tumbleweed)
-        common=(tar gzip findutils diffutils curl jq)
+    opensuse-tumbleweed|opensuse-leap-16.0|opensuse-leap-16.1)
+        # Swing/AWT needs an actual font, not only the fontconfig library.
+        common=(tar gzip findutils diffutils curl jq dejavu-fonts)
+        if [[ $target == opensuse-tumbleweed ]]; then
+            # Align the rolling base image with its repository snapshot before
+            # resolving development/runtime packages; never break dependencies.
+            zypper --non-interactive dup --no-recommends
+        fi
         if [[ $stage == build ]]; then
             zypper --non-interactive install "${common[@]}" git make cmake gcc-c++ pkgconf-pkg-config libusb-1_0-devel gtk3-devel libappindicator3-devel maven java-17-openjdk-devel
         else

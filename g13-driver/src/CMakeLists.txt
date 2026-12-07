@@ -17,7 +17,12 @@ find_package(PkgConfig REQUIRED)
 
 # Find modules
 pkg_check_modules(LIBUSB REQUIRED libusb-1.0)
-pkg_check_modules(APPINDICATOR REQUIRED appindicator3-0.1)
+pkg_check_modules(APPINDICATOR QUIET appindicator3-0.1)
+if(NOT APPINDICATOR_FOUND)
+    # Debian and other distributions provide the same tray API through Ayatana.
+    pkg_check_modules(APPINDICATOR REQUIRED ayatana-appindicator3-0.1)
+    set(G13_USE_AYATANA_APPINDICATOR ON)
+endif()
 pkg_check_modules(GTK3 REQUIRED gtk+-3.0) 
 
 # Add include directories
@@ -35,6 +40,9 @@ file(GLOB SOURCES "cpp/*.cpp")
 
 # Define the executable
 add_executable(Linux-G13-Driver ${SOURCES})
+if(G13_USE_AYATANA_APPINDICATOR)
+    target_compile_definitions(Linux-G13-Driver PRIVATE G13_USE_AYATANA_APPINDICATOR=1)
+endif()
 
 if(G13_INPUT_DEBUG)
     target_compile_definitions(Linux-G13-Driver PRIVATE G13_INPUT_DEBUG=1)
