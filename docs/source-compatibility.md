@@ -28,6 +28,18 @@ lifecycle contracts. Broader script inventory, a supported API model, explicit
 enablement and bounded execution/translation are still required before execution
 can be offered. A runtime dependency would require prior user approval.
 
+Initial API/behavior inventory (all remain unexecuted):
+
+| Author-provided source | Observed behavior | Compatibility work |
+| --- | --- | --- |
+| Default Profile export above | `OnEvent` with a commented-out logger | Recognize inert handlers without enabling arbitrary source |
+| Banished export above | `OnEvent` and formatted `OutputLogMessage` | Bounded diagnostics and event arguments |
+| [forivall's F13–F18 script](https://gist.github.com/forivall/3e223b27ff19c2fe4009) | Lua table lookup, `GetMKeyState`, `G_PRESSED`/`G_RELEASED`, `PressKey`/`ReleaseKey` | Held-key ownership and unconditional native cleanup on bank changes; the source's release branch itself is bank-conditional |
+
+The last example is a standalone G-key script rather than a G13 XML fixture.
+It informs runtime design but does not establish G13-specific event numbering or
+Windows export encoding. No third-party script body is copied into fixtures.
+
 Any future model must define G13 press/release events, M-bank events and profile
 activation/deactivation; cancel work on profile/bank changes, disconnect and
 shutdown; and release every script-generated held key. It must reject unsupported
