@@ -213,6 +213,15 @@ public final class LogitechProfileImporter {
                     || !children(tasks.get(0), null).isEmpty())
                 throw new IllegalArgumentException("invalid " + type);
             String task = tasks.get(0).getAttribute("task").toLowerCase(Locale.ROOT);
+            if (type.equals("mousefunction")) {
+                String sequence = switch (task) {
+                    case "scrollup" -> "wv.1"; case "scrolldown" -> "wv.-1";
+                    case "scrollright" -> "wh.1"; case "scrollleft" -> "wh.-1";
+                    case "doubleclick" -> "kd.272,ku.272,d.50,kd.272,ku.272";
+                    default -> null;
+                };
+                if (sequence != null) return sequenceMacro(macro, macros, sequence);
+            }
             String binding = taskBinding(type, task);
             if (type.equals("function") && (repeat.equals("pressed") || repeat.equals("toggle")))
                 throw new IllegalArgumentException("function actions cannot repeat");

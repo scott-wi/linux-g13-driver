@@ -14,7 +14,7 @@
 
 /**
  * @class MacroAction
- * @brief A G13Action that executes a sequence of key presses, releases, and delays.
+ * @brief A G13Action that executes a sequence of key/button events, wheel detents, and delays.
  * * Modernized to use std::thread and std::atomic for thread safety.
  */
 class MacroAction : public G13Action {
@@ -49,6 +49,17 @@ public:
         int key() const override { return keycode; }
         void execute() override {
             UInput::send_event(EV_KEY, keycode, 0); 
+            UInput::send_event(EV_SYN, SYN_REPORT, 0);
+        }
+    };
+
+    class WheelEvent : public Event {
+        int axis;
+        int amount;
+    public:
+        WheelEvent(int axis, int amount) : axis(axis), amount(amount) {}
+        void execute() override {
+            UInput::send_event(EV_REL, axis, amount);
             UInput::send_event(EV_SYN, SYN_REPORT, 0);
         }
     };
