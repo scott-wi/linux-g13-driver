@@ -89,12 +89,13 @@ void UInput::send_event(int type, int code, int val) {
         targets[count++] = joystick_file;
     } else if (type == EV_ABS || (type == EV_KEY && joystick_button(code))) {
         targets[count++] = joystick_file;
-    } else if (type == EV_KEY && pointer_button(code)) {
+    } else if (type == EV_REL || (type == EV_KEY && pointer_button(code))) {
         targets[count++] = pointer_file;
     } else {
         targets[count++] = keyboard_file;
     }
-    for (int target : targets) {
+    for (int i = 0; i < count; ++i) {
+        int target = targets[i];
         if (target < 0) continue;
         ssize_t written = write(target, &event, sizeof(event));
         if (written != static_cast<ssize_t>(sizeof(event)))
@@ -169,6 +170,8 @@ bool UInput::create_uinput() {
     pointer.id = {BUS_USB, G13_VENDOR_ID, G13_PRODUCT_ID, 1};
     if (!set_capability(pointer_file, UI_SET_EVBIT, EV_KEY, pointer.name)
             || !set_capability(pointer_file, UI_SET_EVBIT, EV_REL, pointer.name)
+            || !set_capability(pointer_file, UI_SET_RELBIT, REL_WHEEL, pointer.name)
+            || !set_capability(pointer_file, UI_SET_RELBIT, REL_HWHEEL, pointer.name)
             || !set_capability(pointer_file, UI_SET_RELBIT, REL_X, pointer.name)
             || !set_capability(pointer_file, UI_SET_RELBIT, REL_Y, pointer.name)) { close_uinput(); return false; }
     for (int code = BTN_MOUSE; code <= BTN_TASK; ++code)

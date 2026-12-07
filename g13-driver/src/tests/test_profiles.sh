@@ -13,3 +13,6 @@ XDG_CONFIG_HOME="$temp/gui-config" java -Djava.awt.headless=true \
 "${CXX:-c++}" -std=c++17 -pthread -I"$source_dir/cpp" "$source_dir/tests/test_profile_actions.cpp" \
     "$source_dir/cpp/ConfigPath.cpp" "$source_dir/cpp/G13Action.cpp" "$source_dir/cpp/MacroAction.cpp" "$source_dir/cpp/G13.cpp" "$source_dir/cpp/Macro.cpp" "$source_dir/cpp/PassThroughAction.cpp" -lusb-1.0 -o "$temp/test-actions"
 timeout 10 "$temp/test-actions" "$temp/native"
+"${CXX:-c++}" -std=c++17 -pthread -I"$source_dir/cpp" "$source_dir/tests/test_output.cpp" \
+    "$source_dir/cpp/Output.cpp" -Wl,--wrap=access -Wl,--wrap=open -Wl,--wrap=ioctl -Wl,--wrap=write -Wl,--wrap=close -o "$temp/test-output"
+timeout 10 "$temp/test-output"
