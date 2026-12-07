@@ -299,6 +299,7 @@ public class ProfileImportTest {
         Path temp = Path.of(args[0]);
         fixture = temp.resolve("fixture.xml");
         ProfileJoystickImportTest.run();
+        ProfileRepeatImportTest.run(temp.resolve("repeat"));
         checkFunctionTasks();
         checkWarningLimits();
         String key = "<macro guid='key' name='Forward'><keystroke><key value='W'/></keystroke></macro>";

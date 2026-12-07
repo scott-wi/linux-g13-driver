@@ -297,6 +297,29 @@ int main(int argc, char** argv) {
         device.parse_key(G13_KEY_G2, released);
         assert(contains(32, 1) && contains(32, 0));
     }
+    for (const char* mode : {"none", "pressed", "toggle", "count"}) for (int transition = 0; transition < 3; ++transition) {
+        std::ofstream(root + "/persistent-profile") << "default\n";
+        std::ofstream(root + "/commands/lifecycle.properties")
+            << "action=s\nsequence=kd.54,d.60000,ku.54\nrepeatmode=" << mode << "\nrepeatcount=3\nrepeatdelay=0\n";
+        std::ofstream(root + "/bindings-0.properties") << "format=3\nG0=q,lifecycle\nG1=p,k.61\nG30=b,1\n";
+        { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); }
+        {
+            G13 device(nullptr); device.loadBindings();
+            device.actions[0]->set(1);
+            if (std::string(mode) != "pressed") device.actions[0]->set(0);
+            device.actions[1]->set(1);
+            for (int i = 0; i < 200 && !contains(54, 1); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            assert(contains(54, 1) && contains(61, 1) && !contains(54, 0));
+            if (transition == 0) device.handle_key_state(G13_KEY_M2, 1);
+            if (transition == 1) {
+                std::ofstream(root + "/persistent-profile") << id << '\n';
+                device.last_profile_scan = 0; device.check_for_config_update();
+            }
+            if (transition != 2) assert(contains(54, 0) && contains(61, 0));
+        }
+        assert(contains(54, 0) && contains(61, 0)); // teardown also cancels every mode and releases passthrough keys
+    }
+    std::ofstream(root + "/persistent-profile") << "default\n";
     {
         auto count = [](int code, int value) {
             std::lock_guard<std::mutex> lock(eventsMutex);
@@ -318,6 +341,24 @@ int main(int argc, char** argv) {
         held.set(1); held.set(0); held.set(1); // re-press during cancellation must restart
         for (int i = 0; i < 200 && count(52, 1) == stopped; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         assert(count(52, 1) > stopped); held.set(0);
+        int zero_before = count(53, 1);
+        auto zero_started = std::chrono::steady_clock::now();
+        {
+            MacroAction zero("kd.53,ku.53"); zero.setRepeats(3); zero.setRepeatDelay(0); zero.set(1); zero.set(0);
+            for (int i = 0; i < 200 && count(53, 0) < zero_before + 3; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        assert(count(53, 1) == zero_before + 3 && count(53, 0) == zero_before + 3);
+        assert(std::chrono::steady_clock::now() - zero_started >= std::chrono::milliseconds(2));
+        MacroAction toggle("kd.55,d.60000,ku.55"); toggle.setRepeats(-1);
+        int toggle_before = count(55, 1);
+        for (int i = 0; i < 30; ++i) {
+            toggle.set(1); toggle.set(0);
+            for (int wait = 0; wait < 200 && count(55, 1) < toggle_before + i + 1; ++wait)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            assert(count(55, 1) == toggle_before + i + 1);
+            toggle.set(1); toggle.set(0); // cancel during the long delay and immediately allow another toggle
+            assert(count(55, 0) == toggle_before + i + 1);
+        }
     }
     {
         { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); }
