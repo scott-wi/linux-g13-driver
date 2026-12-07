@@ -22,6 +22,11 @@ errors keep their ordinary bindings and expose an unavailable/error state.
 
 ## Initial compatibility target
 
+The [official LGS guide](https://www.logitech.com/assets/51813/3/lgs-guide.pdf),
+PDF page 82, describes one script per profile and activation/deactivation with
+that profile. This is lifecycle evidence; it does not establish compatibility
+with the full Windows Lua API on Linux.
+
 Start with `OnEvent(event, arg, family)`, G13 `G_PRESSED`/`G_RELEASED`, M-key
 events and `PROFILE_ACTIVATED`/`PROFILE_DEACTIVATED`. Define `family="lhc"` for
 the G13 and document the translation from printed G1–G22 and M1–M3 labels to

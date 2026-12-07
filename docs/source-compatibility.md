@@ -42,6 +42,14 @@ colors for all three modes. That verifies the presence of those records in XML;
 it does not establish what Windows emits for omitted controls in M2/M3. Source
 flags such as `original` also do not by themselves establish inheritance.
 
+Logitech's own [LGS guide](https://www.logitech.com/assets/51813/3/lgs-guide.pdf),
+PDF page 81, distinguishes three UI operations: clearing an assignment, restoring
+the profile/game's default, and restoring the device's generic action. These
+are different user intents. The guide does not specify their XML encoding or
+how omitted records resolve across banks; its examples span several device
+families. It therefore supports preserving those distinctions for investigation,
+not synthesizing one generic G13 mapping for every missing record.
+
 The importer therefore activates only explicit non-backup records, adds the
 documented physical M1–M3 layout-switch defaults and leaves other omissions
 unassigned. Empty/missing macro references remain unsupported, without inventing
