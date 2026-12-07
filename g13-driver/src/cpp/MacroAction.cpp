@@ -44,6 +44,10 @@ std::unique_ptr<MacroAction::Event> MacroAction::tokenToEvent(const std::string&
     if (token.empty()) return nullptr;
 
     try {
+        if (token == "wv.1" || token == "wv.-1")
+            return std::make_unique<WheelEvent>(REL_WHEEL, token == "wv.1" ? 1 : -1);
+        if (token == "wh.1" || token == "wh.-1")
+            return std::make_unique<WheelEvent>(REL_HWHEEL, token == "wh.1" ? 1 : -1);
         if (token.rfind("kd.", 0) == 0) {
             return std::make_unique<KeyDownEvent>(std::stoi(token.substr(3)));
         }
@@ -67,7 +71,12 @@ MacroAction::MacroAction(const std::string& sequence)
     while (std::getline(ss, token, ',')) {
         if (!token.empty()) {
             auto event = tokenToEvent(token);
-            if (event) _events.push_back(std::move(event));
+            if (!event) {
+                syslog(LOG_ERR, "Ignoring macro with an unsupported event");
+                _events.clear();
+                break;
+            }
+            _events.push_back(std::move(event));
         }
     }
 }
