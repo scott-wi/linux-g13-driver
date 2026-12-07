@@ -7,7 +7,7 @@ trap 'rm -rf -- "$temp"' EXIT
 mkdir -p "$temp/classes" "$temp/java" "$temp/native"
 mapfile -t java_sources < <(find "$repo_dir/g13-config-tool/src/main/java" "$repo_dir/g13-config-tool/src/test/java" -name '*.java' -print)
 javac --release 17 -encoding UTF-8 -d "$temp/classes" "${java_sources[@]}"
-java -Djava.awt.headless=true -cp "$temp/classes" com.booker.g13.ProfileImportTest "$temp/java" "$@"
+java -Djava.awt.headless=true -cp "$temp/classes:$repo_dir/g13-config-tool/src/main/resources" com.booker.g13.ProfileImportTest "$temp/java" "$@"
 XDG_CONFIG_HOME="$temp/gui-config" java -Djava.awt.headless=true \
     -cp "$temp/classes:$repo_dir/g13-config-tool/src/main/resources" com.booker.g13.ProfileGuiTest "${PROFILE_TEST_SCREENSHOT:-$temp/gui.png}"
 "${CXX:-c++}" -std=c++17 -pthread -I"$source_dir/cpp" "$source_dir/tests/test_profile_actions.cpp" \
