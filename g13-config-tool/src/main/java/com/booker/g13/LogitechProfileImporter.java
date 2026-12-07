@@ -180,11 +180,24 @@ public final class LogitechProfileImporter {
         if (!repeat.isEmpty() && !repeat.equals("none") && !repeat.equals("pressed") && !repeat.equals("toggle"))
             throw new IllegalArgumentException("unsupported repeat mode: " + repeat);
         if (type.equals("keystroke")) {
+            requireAttributes(action, Set.of());
+            requireElementContent(action);
+            for (Element child : children(action, null)) {
+                if (!Set.of("key", "modifier").contains(child.getLocalName()))
+                    throw new IllegalArgumentException("unsupported keystroke event: " + child.getLocalName());
+                requireLeaf(child, Set.of("value"));
+            }
             List<Element> keys = children(action, "key");
             if (keys.size() != 1) throw new IllegalArgumentException("invalid keystroke");
             List<Integer> codes = new ArrayList<>();
-            for (Element modifier : children(action, "modifier")) codes.add(keyCode(modifier.getAttribute("value")));
+            for (Element modifier : children(action, "modifier")) {
+                int code = keyCode(modifier.getAttribute("value"));
+                if (!Set.of(29, 97, 42, 54, 56, 100, 125, 126).contains(code))
+                    throw new IllegalArgumentException("invalid Windows modifier: " + modifier.getAttribute("value"));
+                codes.add(code);
+            }
             codes.add(keyCode(keys.get(0).getAttribute("value")));
+            if (new HashSet<>(codes).size() != codes.size()) throw new IllegalArgumentException("duplicate keystroke key/modifier");
             if (repeat.equals("pressed") || repeat.equals("toggle")) {
                 List<String> sequence = new ArrayList<>();
                 for (int code : codes) sequence.add("kd." + code);
@@ -219,22 +232,33 @@ public final class LogitechProfileImporter {
         }
         if (type.equals("textblock")) return convertText(action, macro, macros);
         if (!type.equals("multikey")) throw new IllegalArgumentException("unsupported action: " + type);
+        requireAttributes(action, Set.of());
+        requireElementContent(action);
         List<String> sequence = new ArrayList<>();
         Set<Integer> held = new HashSet<>();
         for (Element event : children(action, null)) {
             switch (event.getLocalName()) {
-                case "key" -> {
-                    int code = keyCode(event.getAttribute("value"));
+                case "key", "mousebutton" -> {
+                    boolean keyboard = event.getLocalName().equals("key");
+                    requireLeaf(event, keyboard ? Set.of("value", "direction") : Set.of("button", "direction"));
+                    int code = keyboard ? keyCode(event.getAttribute("value")) : switch (event.getAttribute("button")) {
+                        case "left" -> 272;
+                        case "right" -> 273;
+                        default -> throw new IllegalArgumentException("unsupported macro mouse button: " + event.getAttribute("button"));
+                    };
                     String direction = event.getAttribute("direction");
                     if (direction.equals("down")) {
-                        if (!held.add(code)) throw new IllegalArgumentException("duplicate macro key-down");
+                        if (!held.add(code)) throw new IllegalArgumentException("duplicate macro input-down");
                         sequence.add("kd." + code);
                     } else if (direction.equals("up")) {
-                        if (!held.remove(code)) throw new IllegalArgumentException("macro key-up without key-down");
+                        if (!held.remove(code)) throw new IllegalArgumentException("macro input-up without input-down");
                         sequence.add("ku." + code);
                     } else throw new IllegalArgumentException("unknown macro key direction");
                 }
-                case "delay" -> sequence.add("d." + delay(event.getAttribute("milliseconds")));
+                case "delay" -> {
+                    requireLeaf(event, Set.of("milliseconds"));
+                    sequence.add("d." + delay(event.getAttribute("milliseconds")));
+                }
                 default -> throw new IllegalArgumentException("unsupported macro event: " + event.getLocalName());
             }
         }
@@ -324,6 +348,28 @@ public final class LogitechProfileImporter {
         return delay;
     }
 
+    private static void requireLeaf(Element element, Set<String> attributes) {
+        requireAttributes(element, attributes);
+        if (!children(element, null).isEmpty() || !element.getTextContent().isBlank())
+            throw new IllegalArgumentException("unsupported content in " + element.getLocalName());
+    }
+
+    private static void requireElementContent(Element element) {
+        for (Node node = element.getFirstChild(); node != null; node = node.getNextSibling())
+            if ((node.getNodeType() == Node.TEXT_NODE || node.getNodeType() == Node.CDATA_SECTION_NODE)
+                    && !node.getTextContent().isBlank())
+                throw new IllegalArgumentException("unsupported text content in " + element.getLocalName());
+    }
+
+    private static void requireAttributes(Element element, Set<String> allowed) {
+        for (int i = 0; i < element.getAttributes().getLength(); i++) {
+            Node attribute = element.getAttributes().item(i);
+            if (!XMLConstants.XMLNS_ATTRIBUTE_NS_URI.equals(attribute.getNamespaceURI())
+                    && !allowed.contains(attribute.getNodeName()))
+                throw new IllegalArgumentException("unsupported " + element.getLocalName() + " attribute: " + attribute.getNodeName());
+        }
+    }
+
     private static List<Element> children(Element parent, String name) {
         List<Element> result = new ArrayList<>();
         for (Node n = parent.getFirstChild(); n != null; n = n.getNextSibling())
@@ -342,9 +388,15 @@ public final class LogitechProfileImporter {
         for (int i = 1; i <= 9; i++) KEYS.put("" + i, i + 1);
         KEYS.put("0", 11);
         for (int i = 1; i <= 10; i++) KEYS.put("F" + i, 58 + i);
+        for (int i = 13; i <= 24; i++) KEYS.put("F" + i, 170 + i);
         String[] names = {"ESCAPE","MINUS","EQUAL","BACKSPACE","TAB","LBRACKET","RBRACKET","ENTER","LCTRL","SEMICOLON","QUOTE","TILDE","LSHIFT","BACKSLASH","COMMA","PERIOD","SLASH","RSHIFT","NUMMULTIPLY","LALT","SPACEBAR","CAPSLOCK","NUMLOCK","SCROLLLOCK","NUM7","NUM8","NUM9","NUMMINUS","NUM4","NUM5","NUM6","NUMPLUS","NUM1","NUM2","NUM3","NUM0","NUMPERIOD","F11","F12","NUMENTER","RCTRL","NUMDIVIDE","PRINTSCREEN","RALT","HOME","UP","PAGEUP","LEFT","RIGHT","END","DOWN","PAGEDOWN","INSERT","DELETE","PAUSE","LGUI","RGUI","APPLICATION"};
         int[] values = {1,12,13,14,15,26,27,28,29,39,40,41,42,43,51,52,53,54,55,56,57,58,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,87,88,96,97,98,99,100,102,103,104,105,106,107,108,109,110,111,119,125,126,127};
         for (int i = 0; i < names.length; i++) KEYS.put(names[i], values[i]);
+        // Verified LGS export spellings; keep the earlier aliases for compatibility.
+        KEYS.put("APPKEY", 127); KEYS.put("NUMSLASH", 98); KEYS.put("NUMSTAR", 55);
+        KEYS.put("VOLUME_MUTE", 113);
+        KEYS.put("MEDIA_NEXT_TRACK", 163); KEYS.put("MEDIA_PLAY_PAUSE", 164);
+        KEYS.put("MEDIA_PREV_TRACK", 165); KEYS.put("MEDIA_STOP", 166);
     }
     private static int keyCode(String token) {
         Integer code = KEYS.get(token);
