@@ -231,11 +231,75 @@ public class ProfileImportTest {
         }
     }
 
+    static void checkWarningLimits() throws Exception {
+        String payload = "unsupported reference data ".repeat(20000) + "END-OF-ORIGINAL-XML";
+        String command = "<macro guid='large' name='Large unsupported command'><command>"
+                + payload + "</command></macro>";
+        StringBuilder assignments = new StringBuilder();
+        for (int bank = 1; bank <= 3; bank++) for (int key = 1; key <= 29; key++)
+            assignments.append(assignment("G" + key, bank, "large", false));
+        var result = read(export(command, assignments.toString()));
+        check(result.importedAssignments() == 0, "oversized unsupported actions were assigned");
+        for (Properties bank : result.banks()) for (int key = 0; key <= 21; key++)
+            check(!bank.containsKey("G" + key), "unsupported key acquired a binding");
+        var warnings = result.warnings();
+        String preview = String.join("\n", warnings);
+        check(preview.length() <= ImportWarnings.MAX_TOTAL_CHARS, "combined warning preview exceeded its limit");
+        String first = warnings.get(0);
+        check(first.startsWith("M1 G1: unsupported action: command; left unassigned.")
+                && first.contains("Original command:") && first.contains("[truncated]")
+                && !first.contains("END-OF-ORIGINAL-XML"), "missing readable truncated XML warning");
+        for (String warning : warnings.subList(0, warnings.size() - 1)) {
+            check(warning.length() <= ImportWarnings.MAX_WARNING_CHARS, "individual warning exceeded its limit");
+            int start = warning.indexOf("Original command: ") + "Original command: ".length();
+            check(warning.length() - start <= ImportWarnings.MAX_EXCERPT_CHARS, "XML excerpt exceeded its limit");
+        }
+        String footer = warnings.get(warnings.size() - 1);
+        int omitted = Integer.parseInt(footer.substring(0, footer.indexOf(' ')));
+        // 87 assignment warnings plus the usual missing-defaults and Windows-target notices.
+        check(footer.equals(omitted + " additional warnings omitted from preview.")
+                && warnings.size() - 1 + omitted == 89, "incorrect omitted-warning count");
+        javax.swing.SwingUtilities.invokeAndWait(() -> {
+            var area = new javax.swing.JTextArea(preview);
+            check(area.getDocument().getLength() <= ImportWarnings.MAX_TOTAL_CHARS,
+                    "headless preview exceeded its warning budget");
+        });
+        Properties retained = result.commands().get(0);
+        String fullXml = retained.getProperty("source.xml");
+        check(fullXml.contains(payload) && !fullXml.contains("[truncated]")
+                && "unsupported".equals(retained.getProperty("action")), "full original XML was not retained");
+        ProfileStore store = new ProfileStore(fixture.getParent().resolve("large-warning-storage"));
+        var saved = store.save(result);
+        var stored = CommandStore.load(store.directory(saved)).stream()
+                .filter(c -> "large".equals(c.getProperty("source.guid"))).findFirst().orElseThrow();
+        check(fullXml.equals(stored.getProperty("source.xml")) && "unsupported".equals(stored.getProperty("action")),
+                "saving a truncated preview damaged full command XML");
+        var metadata = readProperties(store.directory(saved).resolve("profile.properties"));
+        check(footer.equals(metadata.getProperty("import.warning." + (warnings.size() - 1))),
+                "omitted warning count was not saved");
+
+        // Large task names affect the reason as well as the XML excerpt.
+        var longReason = read(export("<macro guid='bad'><function><do task='" + "unknown".repeat(2000)
+                + "'/></function></macro>", assignment("G1", 1, "bad", false)));
+        check(longReason.warnings().get(0).length() <= ImportWarnings.MAX_WARNING_CHARS
+                && longReason.warnings().get(0).contains("Original command:"), "long reason hid or overflowed the excerpt");
+
+        ImportWarnings many = new ImportWarnings();
+        for (int i = 0; i < 10000; i++) many.add("Warning " + i);
+        check(String.join("\n", many.messages()).length() <= ImportWarnings.MAX_TOTAL_CHARS,
+                "warnings without XML bypassed the total limit");
+        String last = many.messages().get(many.messages().size() - 1);
+        check(Integer.parseInt(last.substring(0, last.indexOf(' '))) + many.messages().size() - 1 == 10000,
+                "plain warning omissions counted incorrectly");
+        many.add("Skipped", () -> { throw new AssertionError("XML serialized after preview filled"); });
+    }
+
     public static void main(String[] args) throws Exception {
         checkRunningApplications(Path.of(args[0]).resolve("picker-proc"));
         Path temp = Path.of(args[0]);
         fixture = temp.resolve("fixture.xml");
         checkFunctionTasks();
+        checkWarningLimits();
         String key = "<macro guid='key' name='Forward'><keystroke><key value='W'/></keystroke></macro>";
         String chord = "<macro guid='chord' name='Sprint'><keystroke><modifier value='LSHIFT'/><key value='W'/></keystroke></macro>";
         String macro = "<macro guid='macro' name='Repeat' repeatmode='pressed' repeatdelay='50'><multikey><key value='E' direction='down'/><delay milliseconds='10'/><key value='E' direction='up'/></multikey></macro>";
