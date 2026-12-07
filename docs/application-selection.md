@@ -84,7 +84,7 @@ it never substitutes all-running-process matching. Lock queries, heartbeat,
 selection polling and bus delivery introduce latency; this is not an immediate
 lock-screen input barrier. A restarted reporter resumes selection after fresh data.
 
-The sidebar reports **available**, **locked**, **no application window**, or
+The sidebar reports **active**, **screen locked**, **no active window**, or
 **unavailable** from the driver's `foreground` state field. This is separate from
 the active profile and binding-load acknowledgement. An absent/stale driver
 heartbeat clears the reporter status too. No reporter is automatically enabled
