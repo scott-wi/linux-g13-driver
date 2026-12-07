@@ -299,13 +299,25 @@ public final class LogitechProfileImporter {
     }
 
     private static String convertText(Element action, Element macro, List<Properties> macros) {
-        List<Element> entries = children(action, "text");
-        if (entries.size() != 1 || !children(entries.get(0), null).isEmpty())
+        List<Element> entries = children(action, null);
+        if (entries.size() != 1 || !"text".equals(entries.get(0).getLocalName()) || !children(entries.get(0), null).isEmpty())
             throw new IllegalArgumentException("invalid text block");
         Element entry = entries.get(0);
+        for (Node node = action.getFirstChild(); node != null; node = node.getNextSibling())
+            if ((node.getNodeType() == Node.TEXT_NODE || node.getNodeType() == Node.CDATA_SECTION_NODE)
+                    && !node.getTextContent().isBlank()) throw new IllegalArgumentException("unsupported text block content");
+        for (Element element : List.of(action, entry)) for (int i = 0; i < element.getAttributes().getLength(); i++) {
+            Node attribute = element.getAttributes().item(i);
+            if (!XMLConstants.XMLNS_ATTRIBUTE_NS_URI.equals(attribute.getNamespaceURI())
+                    && !(element == entry && Set.of("playback", "hasdelay", "delay").contains(attribute.getNodeName())))
+                throw new IllegalArgumentException("unsupported text attribute: " + attribute.getNodeName());
+        }
         if (!entry.getAttribute("playback").isEmpty() && !entry.getAttribute("playback").equals("normal"))
             throw new IllegalArgumentException("unsupported text playback mode");
-        int delay = "true".equals(entry.getAttribute("hasdelay")) ? delay(entry.getAttribute("delay")) : 0;
+        String hasDelay = entry.getAttribute("hasdelay");
+        if (!hasDelay.isEmpty() && !hasDelay.equals("true") && !hasDelay.equals("false"))
+            throw new IllegalArgumentException("unsupported text hasdelay: " + hasDelay);
+        int delay = "true".equals(hasDelay) ? delay(entry.getAttribute("delay")) : 0;
         String text = entry.getTextContent();
         String sequence = TextMacroCodec.sequence(text, delay);
         if (sequence.isEmpty()) throw new IllegalArgumentException("empty text block");

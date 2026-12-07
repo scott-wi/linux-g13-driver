@@ -14,21 +14,26 @@ public final class TextMacroCodec {
         if (text.length() > 4096) throw new IllegalArgumentException("Text macros are limited to 4096 characters.");
         if (characterDelay < 0 || characterDelay > 60000)
             throw new IllegalArgumentException("Character delay must be between 0 and 60000 ms.");
+        // Windows CRLF is one line break; retain original text in the command,
+        // but generate one Enter for each logical newline.
+        text = text.replace("\r\n", "\n").replace('\r', '\n');
         List<String> events = new ArrayList<>();
-        for (int i = 0; i < text.length(); i++) {
-            Stroke stroke = stroke(text.charAt(i));
+        for (int i = 0; i < text.length();) {
+            int value = text.codePointAt(i);
+            i += Character.charCount(value);
+            Stroke stroke = stroke(value);
             if (stroke.shifted()) events.add("kd." + LEFT_SHIFT);
             events.add("kd." + stroke.code());
             events.add("ku." + stroke.code());
             if (stroke.shifted()) events.add("ku." + LEFT_SHIFT);
-            if (characterDelay > 0 && i + 1 < text.length()) events.add("d." + characterDelay);
+            if (characterDelay > 0 && i < text.length()) events.add("d." + characterDelay);
         }
         return String.join(",", events);
     }
 
-    private static Stroke stroke(char value) {
-        if (value >= 'a' && value <= 'z') return new Stroke(letterCode(value), false);
-        if (value >= 'A' && value <= 'Z') return new Stroke(letterCode(Character.toLowerCase(value)), true);
+    private static Stroke stroke(int value) {
+        if (value >= 'a' && value <= 'z') return new Stroke(letterCode((char) value), false);
+        if (value >= 'A' && value <= 'Z') return new Stroke(letterCode((char) Character.toLowerCase(value)), true);
         if (value >= '1' && value <= '9') return new Stroke(value - '1' + 2, false);
         if (value == '0') return new Stroke(11, false);
         return switch (value) {
@@ -52,7 +57,7 @@ public final class TextMacroCodec {
             case '&' -> new Stroke(8, true); case '*' -> new Stroke(9, true);
             case '(' -> new Stroke(10, true); case ')' -> new Stroke(11, true);
             default -> throw new IllegalArgumentException(String.format(
-                    "Text contains unsupported character U+%04X; use US-keyboard characters.", (int) value));
+                    "Text contains unsupported character U+%04X; use US-keyboard characters.", value));
         };
     }
 
