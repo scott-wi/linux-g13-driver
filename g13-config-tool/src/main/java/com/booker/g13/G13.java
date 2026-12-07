@@ -7,7 +7,6 @@ import java.io.IOException;
 import java.util.Properties;
 
 import javax.swing.*;
-import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.JFrame;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
@@ -338,27 +337,10 @@ public class G13 extends JPanel {
     }
 
     private void importProfile() {
-        JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("Import a Logitech Gaming Software profile");
-        chooser.setFileFilter(new FileNameExtensionFilter("Logitech XML profiles", "xml"));
-        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        try {
-            var result = LogitechProfileImporter.read(chooser.getSelectedFile().toPath());
-            String summary = result.name() + "\n" + result.importedAssignments()
-                    + " assignments across M1–M3; " + result.commands().size() + " commands.\n\n"
-                    + String.join("\n", result.warnings())
-                    + "\n\nImport as a separate profile? Choose a running Linux or Wine/Proton application afterward for automatic selection.";
-            JTextArea preview = new JTextArea(summary, 18, 65);
-            preview.setEditable(false);
-            preview.setLineWrap(true);
-            preview.setWrapStyleWord(true);
-            preview.setCaretPosition(0);
-            if (JOptionPane.showConfirmDialog(this, new JScrollPane(preview), "Review import",
-                    JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return;
-            ProfileStore.Profile imported = profileStore.save(result);
+        ProfileImportFlow.show(this, profileStore, imported -> {
             selectProfile(imported);
             profileSidebar.refresh(imported);
-        } catch (IOException | IllegalArgumentException e) { showProfileError(e); }
+        });
     }
 
     private void showProfileError(Exception e) {

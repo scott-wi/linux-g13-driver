@@ -666,6 +666,18 @@ public class ProfileGuiTest {
                 render(quickPreview.panel(), Path.of(args[0]).resolveSibling("g13-special-key.png"));
                 checkDropdownClicks();
                 UiTheme.apply(false);
+                var importPlan = new ProfileBatchImporter.Plan(java.util.List.of(
+                        new ProfileBatchImporter.Entry(Path.of("/exports/Game.xml"), 0, "Example game", "game-id", "hash",
+                                42, 18, java.util.List.of("M1 G2: unsupported function: cycle_brightness; left unassigned.\nOriginal command: <function><do task=\"cycle_brightness\"/></function>"), ""),
+                        new ProfileBatchImporter.Entry(Path.of("/exports/Mixed.xml"), 1, "Mouse profile", "", "hash",
+                                0, 0, java.util.List.of(), "This export contains no G13 assignments.")), false);
+                var importPanel = new ImportPreviewPanel(importPlan, java.util.Set.of("game-id"));
+                importPanel.setSize(importPanel.getPreferredSize());
+                ProfileImportTest.check(checkDropdownUis(importPanel) == 1, "import policy lost themed dropdown handling");
+                render(importPanel, Path.of(args[0]).resolveSibling("g13-import-preview-light.png"));
+                UiTheme.apply(true); SwingUtilities.updateComponentTreeUI(importPanel);
+                render(importPanel, Path.of(args[0]).resolveSibling("g13-import-preview-dark.png"));
+                UiTheme.apply(false);
                 Properties validState = new Properties();
                 validState.setProperty("profile", "default");
                 validState.setProperty("layout", "2");
