@@ -86,7 +86,11 @@ command categories remain unassigned. No fallback launches or shell interpretati
 are attempted.
 
 The preview warning includes the assignment, reason, and original command XML
-(including its name and task). The retained command catalog stores that XML in
+(including its name and task). XML excerpts are limited to 1,024 characters,
+each warning to 2,048 characters, and the combined warning text to 32,768
+characters, including separators and the omitted-warning count. Truncated text
+is marked `[truncated]`; warnings beyond the total budget are counted in a final
+notice. Normal-sized warnings remain complete. The retained command catalog stores full XML in
 `source.xml`, plus the unsupported reason, so the command can later be replaced
 in the editor. Unassigned definitions are also retained; warnings describe active
 G13 assignments only.
@@ -94,7 +98,8 @@ G13 assignments only.
 ## Verification
 
 `make test` checks every supported task's conversion, assignment across M1–M3,
-command storage, repeat behavior, unsupported warnings and original XML retention
+command storage, repeat behavior, unsupported warnings, bounded previews with
+accurate omission counts, and full original XML retention
 with synthetic profiles. Native tests exercise the same format-3 bank command
 on a G-key and a physical M key while a chord and while-held/toggled macro are
 active. Switching cancels a long macro delay and releases held outputs before
