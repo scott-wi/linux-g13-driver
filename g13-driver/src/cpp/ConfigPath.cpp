@@ -1,4 +1,5 @@
 #include "ConfigPath.h"
+#include "Foreground.h"
 #include <cstdlib>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -139,25 +140,34 @@ std::string application_key(std::string value) {
     return lower.size() >= 4 && lower.substr(lower.size() - 4) == ".exe" ? lower : value;
 }
 
-std::set<std::string> running_applications() {
+void process_applications(const std::filesystem::path& path, std::set<std::string>& result) {
+    std::error_code error;
+    auto executable = std::filesystem::read_symlink(path / "exe", error);
+    if (!error) result.insert(application_key(executable.filename().string()));
+    std::ifstream command(path / "cmdline", std::ios::binary);
+    std::string token;
+    while (std::getline(command, token, '\0')) {
+        token = basename(token);
+        if (std::regex_match(token, application)) result.insert(application_key(token));
+    }
+}
+
+std::set<std::string> matching_applications() {
     std::set<std::string> result;
     const char* override_root = getenv("G13_PROC_ROOT");
     std::filesystem::path proc = override_root && *override_root ? override_root : "/proc";
+    if (ConfigPath::foregroundSelection()) {
+        auto active = Foreground::state().snapshot();
+        if (!active.pid.empty()) process_applications(proc / active.pid, result);
+        return result; // Never substitute running-process matching for foreground semantics.
+    }
     std::error_code error;
     for (const auto& entry : std::filesystem::directory_iterator(proc,
             std::filesystem::directory_options::skip_permission_denied, error)) {
         if (error) break;
         std::string pid = entry.path().filename().string();
         if (pid.empty() || !std::all_of(pid.begin(), pid.end(), [](unsigned char value) { return std::isdigit(value); })) continue;
-        std::filesystem::path executable = std::filesystem::read_symlink(entry.path() / "exe", error);
-        if (!error) result.insert(application_key(executable.filename().string()));
-        error.clear();
-        std::ifstream command(entry.path() / "cmdline", std::ios::binary);
-        std::string token;
-        while (std::getline(command, token, '\0')) {
-            token = basename(token);
-            if (std::regex_match(token, application)) result.insert(application_key(token));
-        }
+        process_applications(entry.path(), result);
     }
     return result;
 }
@@ -189,7 +199,7 @@ std::string ConfigPath::getSelectedProfileId() {
     std::sort(profiles.begin(), profiles.end(), [](const ProfileRule& left, const ProfileRule& right) {
         return left.name < right.name || (left.name == right.name && left.id < right.id);
     });
-    const std::set<std::string> running = running_applications();
+    const std::set<std::string> running = matching_applications();
     for (const auto& profile : profiles)
         for (const auto& executable : profile.applications)
             if (running.count(application_key(executable))) return profile.id;
@@ -203,6 +213,12 @@ std::string ConfigPath::getActiveProfileDir() {
     std::string selected = getSelectedProfileId();
     std::string directory = profile_directory(root, selected);
     return directory.empty() ? root : directory;
+}
+
+bool ConfigPath::foregroundSelection() {
+    std::ifstream input(getConfigDir() + "/selection-mode");
+    std::string value; std::getline(input, value);
+    return value == "foreground";
 }
 
 std::string ConfigPath::getStatePath() {

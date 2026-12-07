@@ -28,6 +28,7 @@
 #include "Output.h"
 #include "Font.h"
 #include "ConfigPath.h" // NEW: Include Helper
+#include "Foreground.h"
 
 extern volatile sig_atomic_t daemon_keep_running;
 const int G13_MAX_MACROS = 200;
@@ -148,6 +149,7 @@ void G13::publish_state() {
           << "layout=" << bindings << '\n'
           << "layout-event=" << layout_event << '\n'
           << "bindings-loaded=" << (bindings_loaded ? "true" : "false") << '\n'
+          << "foreground=" << Foreground::state().snapshot().status() << '\n'
           << "updated-at=" << std::chrono::duration_cast<std::chrono::milliseconds>(
               std::chrono::system_clock::now().time_since_epoch()).count() << '\n';
     state << "pressed=";

@@ -14,7 +14,11 @@ import java.util.HashMap;
 /** Read the active profile and M-layout published by the running driver. */
 final class DriverState {
     record Snapshot(String profileId, int layout, String layoutEvent, Set<Integer> pressedKeys,
-                    Map<Integer, Long> pressEvents, long updatedAt, boolean bindingsLoaded) {
+                    Map<Integer, Long> pressEvents, long updatedAt, boolean bindingsLoaded, String foregroundStatus) {
+        Snapshot(String profileId, int layout, String layoutEvent, Set<Integer> pressedKeys,
+                 Map<Integer, Long> pressEvents, long updatedAt, boolean bindingsLoaded) {
+            this(profileId, layout, layoutEvent, pressedKeys, pressEvents, updatedAt, bindingsLoaded, "unavailable");
+        }
         Snapshot(String profileId, int layout, String layoutEvent) {
             this(profileId, layout, layoutEvent, Set.of(), Map.of(), 0, false);
         }
@@ -78,7 +82,9 @@ final class DriverState {
             }
             if ((profile.equals("default") || profile.matches("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"))
                     && layout >= 0 && layout <= 2) return Optional.of(new Snapshot(profile, layout, state.getProperty("layout-event", ""), pressed, events, updatedAt,
-                            "true".equals(state.getProperty("bindings-loaded"))));
+                            "true".equals(state.getProperty("bindings-loaded")),
+                            Set.of("available", "locked", "no-window").contains(state.getProperty("foreground", ""))
+                                    ? state.getProperty("foreground") : "unavailable"));
         } catch (NumberFormatException ignored) {}
         return Optional.empty();
     }

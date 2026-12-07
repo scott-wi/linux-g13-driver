@@ -31,12 +31,16 @@ public final class ProfileSidebar extends JPanel {
     private final JTextField profileName = new JTextField();
     private final JTextField application = new JTextField();
     private final JCheckBox automatic = new JCheckBox("Automatic profile selection");
+    final JComboBox<String> selectionMode = new JComboBox<>(new String[]{"Running applications", "Foreground — KDE Plasma 6"});
+    private final JButton foregroundSetup = new JButton("KDE foreground setup…");
+    private final JLabel foregroundStatus = new JLabel("Foreground reporter: unavailable");
     private final JCheckBox persistent = new JCheckBox("Persistent profile");
     private final JCheckBox darkMode = new JCheckBox("Dark mode", UiTheme.isDark());
     private final Map<Path, ImageIcon> icons = new HashMap<>();
     private boolean refreshing;
     private String pressedMenuProfile;
     private String activeProfileId;
+    private boolean savedForegroundMode;
 
     public ProfileSidebar(ProfileStore store, Listener listener) {
         this.store = store;
@@ -52,11 +56,28 @@ public final class ProfileSidebar extends JPanel {
         heading.add(darkMode, BorderLayout.EAST);
         JPanel header = new JPanel(new BorderLayout(0, 8));
         header.add(heading, BorderLayout.NORTH);
-        automatic.setToolTipText("Match running applications; when disabled, use Default. Persistent always overrides both.");
-        header.add(automatic, BorderLayout.SOUTH);
+        automatic.setToolTipText("Use the selected matching mode; when disabled, use Default. Persistent overrides either mode.");
+        JPanel selection = new JPanel(new GridLayout(0, 1, 0, 4));
+        selection.add(automatic); selection.add(selectionMode); selection.add(foregroundSetup); selection.add(foregroundStatus);
+        header.add(selection, BorderLayout.CENTER);
+        selectionMode.setToolTipText("Foreground mode matches only the active application's process. Missing detection uses Default.");
+        foregroundSetup.addActionListener(event -> ForegroundSetup.show(this));
+        selectionMode.addActionListener(event -> {
+            if (refreshing) return;
+            try {
+                store.setForegroundSelection(selectionMode.getSelectedIndex() == 1);
+                savedForegroundMode = selectionMode.getSelectedIndex() == 1; updateForegroundControls();
+            } catch (IOException error) {
+                refreshing = true;
+                try { selectionMode.setSelectedIndex(savedForegroundMode ? 1 : 0); updateForegroundControls(); }
+                finally { refreshing = false; }
+                listener.error(error);
+            }
+        });
+        updateForegroundControls();
         add(header, BorderLayout.NORTH);
         automatic.addActionListener(event -> {
-            try { store.setAutomaticSelectionEnabled(automatic.isSelected()); }
+            try { store.setAutomaticSelectionEnabled(automatic.isSelected()); updateForegroundControls(); }
             catch (IOException error) {
                 automatic.setSelected(!automatic.isSelected());
                 listener.error(error);
@@ -145,6 +166,9 @@ public final class ProfileSidebar extends JPanel {
         refreshing = true;
         try {
             automatic.setSelected(store.automaticSelectionEnabled());
+            savedForegroundMode = store.foregroundSelection();
+            selectionMode.setSelectedIndex(savedForegroundMode ? 1 : 0);
+            updateForegroundControls();
             String selectedId = selection == null ? null : selection.id();
             model.clear();
             ProfileStore.Profile selected = null;
@@ -200,6 +224,22 @@ public final class ProfileSidebar extends JPanel {
         chooser.setFileFilter(new FileNameExtensionFilter("Images", "png", "jpg", "jpeg", "gif", "bmp"));
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION)
             updateSelected(chooser.getSelectedFile().toPath());
+    }
+
+    private void updateForegroundControls() {
+        selectionMode.setEnabled(automatic.isSelected());
+        boolean foreground = selectionMode.getSelectedIndex() == 1;
+        foregroundSetup.setVisible(foreground); foregroundStatus.setVisible(foreground);
+        revalidate();
+    }
+
+    void setForegroundStatus(String status) {
+        foregroundStatus.setText("Foreground reporter: " + switch (status) {
+            case "available" -> "active";
+            case "locked" -> "screen locked";
+            case "no-window" -> "no active window";
+            default -> "unavailable";
+        });
     }
 
     private void setDefault(ProfileStore.Profile profile) {

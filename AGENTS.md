@@ -31,4 +31,4 @@ Do not commit generated `build/`, `target/`, `.stage/`, or `dist/` artifacts. Re
 - Configuration is a shared C++/Java contract. Update both readers/writers when changing it and preserve existing users' bindings and macros.
 - Internal G-key indices are zero-based, unlike the printed G1–G22 labels. Check `Constants.h` and `Key.java` before changing mappings.
 - Profile transitions need explicit handling of held keys and running macros. Do not assume the current reload code safely resets them.
-- Keep documentation clear about implemented behavior versus proposals. Application matching currently uses running Linux processes through `/proc`; it does not claim foreground-window detection.
+- Keep documentation clear about implemented behavior versus proposals. Running-process matching uses `/proc`; optional KDE foreground matching restricts it to the manually enabled reporter's active PID. Live compositor/session/hardware validation remains outstanding.
