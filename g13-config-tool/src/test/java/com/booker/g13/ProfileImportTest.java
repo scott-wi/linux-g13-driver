@@ -300,6 +300,7 @@ public class ProfileImportTest {
         fixture = temp.resolve("fixture.xml");
         ProfileJoystickImportTest.run();
         ProfileRepeatImportTest.run(temp.resolve("repeat"));
+        ProfileMouseImportTest.run(temp.resolve("mouse"));
         checkFunctionTasks();
         checkWarningLimits();
         String key = "<macro guid='key' name='Forward'><keystroke><key value='W'/></keystroke></macro>";

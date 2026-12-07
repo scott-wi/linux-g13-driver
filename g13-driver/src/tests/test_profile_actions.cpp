@@ -321,6 +321,49 @@ int main(int argc, char** argv) {
     }
     std::ofstream(root + "/persistent-profile") << "default\n";
     {
+        auto count_event = [](int type, int code, int value) {
+            std::lock_guard<std::mutex> lock(eventsMutex);
+            return std::count(events.begin(), events.end(), std::tuple<int,int,int>{type, code, value});
+        };
+        { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); }
+        auto click_started = std::chrono::steady_clock::now();
+        {
+            MacroAction double_click("kd.272,ku.272,d.50,kd.272,ku.272");
+            double_click.set(1); double_click.set(0);
+            for (int i = 0; i < 200 && count_event(EV_KEY, 272, 0) < 2; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            assert(count_event(EV_KEY, 272, 1) == 2 && count_event(EV_KEY, 272, 0) == 2);
+            assert(std::chrono::steady_clock::now() - click_started >= std::chrono::milliseconds(50));
+        }
+        { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); }
+        {
+            MacroAction wheel("wv.1,wv.-1,wh.1,wh.-1");
+            wheel.setRepeats(3); wheel.setRepeatDelay(5); wheel.set(1); wheel.set(0);
+            for (int i = 0; i < 200 && count_event(EV_REL, REL_HWHEEL, -1) < 3; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            for (int value : {-1, 1}) for (int axis : {REL_WHEEL, REL_HWHEEL})
+                assert(count_event(EV_REL, axis, value) == 3);
+        }
+        { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); }
+        {
+            MacroAction invalid("kd.273,wh.0,ku.273"); invalid.set(1); invalid.set(0);
+        }
+        assert(!contains(273, 1)); // never play a partially understood sequence
+        std::ofstream(root + "/persistent-profile") << "default\n";
+        std::ofstream(root + "/commands/wheel.properties")
+            << "action=s\nsequence=wv.1,wh.-1,kd.273,d.60000,ku.273\nrepeatmode=toggle\nrepeatdelay=75\n";
+        std::ofstream(root + "/bindings-0.properties") << "format=3\nG0=q,wheel\nG1=p,k.274\n";
+        G13 device(nullptr); device.loadBindings();
+        device.actions[0]->set(1); device.actions[0]->set(0);
+        for (int i = 0; i < 200 && !contains(273, 1); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        device.actions[1]->set(1);
+        assert(contains(273, 1) && contains(274, 1));
+        assert(count_event(EV_REL, REL_WHEEL, 1) == 1 && count_event(EV_REL, REL_HWHEEL, -1) == 1);
+        device.loadBindings(); // cancellation during the long delay releases both macro and passthrough buttons
+        assert(contains(273, 0) && contains(274, 0));
+        assert(count_event(EV_REL, REL_WHEEL, 1) == 1 && count_event(EV_REL, REL_HWHEEL, -1) == 1);
+    }
+    {
         auto count = [](int code, int value) {
             std::lock_guard<std::mutex> lock(eventsMutex);
             return std::count(events.begin(), events.end(), std::tuple<int,int,int>{EV_KEY, code, value});

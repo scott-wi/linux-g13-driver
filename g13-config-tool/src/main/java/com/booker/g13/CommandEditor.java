@@ -144,6 +144,7 @@ final class CommandEditor {
                 case "kd" -> { if (value < 1 || value > 767 || !held.add(value)) throw new IllegalArgumentException("Macro has duplicate or invalid key presses."); }
                 case "ku" -> { if (!held.remove(value)) throw new IllegalArgumentException("Macro releases a key that was not pressed."); }
                 case "d" -> { if (value < 0 || value > 60000) throw new IllegalArgumentException("Delays must be 0–60000 ms."); }
+                case "wv", "wh" -> { if (value != -1 && value != 1) throw new IllegalArgumentException("Wheel steps must be -1 or 1."); }
                 default -> throw new IllegalArgumentException("Invalid macro step.");
             }
         }
