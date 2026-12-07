@@ -13,7 +13,7 @@ Usage: bash tools/distro-tests/run.sh [--output NEW_DIRECTORY] [--timeout MINUTE
        bash tools/distro-tests/run.sh --matrix
 --matrix selects every requested distro/generation from matrix.tsv.
 --list prints the matrix, including entries needing VMs or preserved snapshots.
-Additional experimental targets: debian-12 opensuse-tumbleweed
+Additional experimental targets: debian-12 debian-13 opensuse-leap-16.0 opensuse-leap-16.1 opensuse-tumbleweed
 Default: fedora-45. Requires an already installed, working rootless Podman.
 Results: summary.tsv, run.meta, source.tar, and per-target logs/artifacts.
 Exit: 0 all checks passed; 1 a check failed; 2 invalid arguments/prerequisites.
@@ -27,6 +27,9 @@ target_info() {
     done
     case "$1" in
         debian-12) printf 'container\tdocker.io/library/debian:12\n' ;;
+        debian-13) printf 'container\tdocker.io/library/debian:13\n' ;;
+        opensuse-leap-16.0) printf 'container\tregistry.opensuse.org/opensuse/leap:16.0\n' ;;
+        opensuse-leap-16.1) printf 'container\tregistry.opensuse.org/opensuse/leap:16.1\n' ;;
         opensuse-tumbleweed) printf 'container\tregistry.opensuse.org/opensuse/tumbleweed:latest\n' ;;
         *) return 1 ;;
     esac

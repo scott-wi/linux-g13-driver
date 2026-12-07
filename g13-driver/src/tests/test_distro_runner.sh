@@ -41,6 +41,9 @@ runner=$root/tools/distro-tests/run.sh
 bash "$runner" --output "$base/pass" fedora-45 debian-12
 [[ $(awk -F '\t' '$3 == "passed" {n++} END {print n}' "$base/pass/summary.tsv") == 5 ]]
 [[ -s $base/pass/source.tar && -s $base/pass/run.meta ]]
+bash "$runner" --output "$base/extra-distros" debian-13 opensuse-leap-16.0 opensuse-leap-16.1 opensuse-tumbleweed
+[[ $(awk -F '\t' '$2 == "build" && $3 == "passed" {n++} END {print n}' "$base/extra-distros/summary.tsv") == 4 ]]
+grep -q 'registry.opensuse.org/opensuse/leap:16.1' "$CALLS"
 # No host devices, home, privileged containers, service sockets, or display mounts.
 ! grep -Eq -- '--privileged|--device|docker.sock|/dev/|/home/' "$CALLS"
 if FAIL_BUILD=1 bash "$runner" --output "$base/build-failure" fedora-45; then exit 1; fi

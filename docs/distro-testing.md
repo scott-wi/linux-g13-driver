@@ -30,6 +30,13 @@ the user's request.
 | Pop!_OS | 26.04 LTS | 24.04 LTS | Actual guests required; not substituted with Ubuntu |
 | CachyOS | Current rolling packages | Preserved previous environment | Official generic x86-64 container; previous snapshot pending |
 
+Additional explicit targets are `debian-12`, `debian-13`,
+`opensuse-leap-16.0`, `opensuse-leap-16.1` and `opensuse-tumbleweed`.
+They extend the requested matrix without pretending to supply the missing
+Pop!_OS guests or preserved rolling snapshots. Leap checks verify the actual
+image release before installing packages. Debian 13 uses its default JDK/JRE
+(Java 21 in the recorded run), still compiling the GUI for Java 17.
+
 Ubuntu includes both the latest two releases and the latest two LTS releases;
 26.04 belongs to both groups, giving three distinct targets. Arch and CachyOS do
 not have numbered major releases. Their previous target means a separately
@@ -49,6 +56,15 @@ post-install hooks when Podman denies nested network namespaces. Its disposable
 extra Podman capabilities; the exact config is saved with the run. Hook errors
 are fatal even if pacman exits zero. This container-specific setup is not a host
 configuration change or a claim about normal desktop installs.
+
+The CachyOS image also strips documentation while retaining package manifests.
+Before recursive toolchain removal, the worker identifies packages in that
+removal set with missing Info files and reinstalls those same packages as
+dependencies. This restores files required by the vendor's Info removal hook;
+it neither disables the hook nor suppresses its failure. Package transactions
+run from `/` so root-relative hook targets do not depend on the source directory.
+All hook errors remain fatal. Arch's minimal image gets an initialized/populated
+container-local keyring before package setup, with signature verification intact.
 
 `provision / blocked / 77` in `summary.tsv` means a required guest or historical
 environment is missing. Its `provision.log` explains which. Blocked entries cause
@@ -166,3 +182,21 @@ newer JRE that may not include the symbol files for `--release 17`. Explicit
 JAVA_HOME selections are respected and must name a complete JDK. The deployment
 and JDK-selection regression tests cover these paths, and deployment failures now
 print their captured installer output from inside test functions.
+
+Debian's AppIndicator development package may provide Ayatana rather than the
+legacy pkg-config name/header. CMake now prefers `appindicator3-0.1`, then accepts
+`ayatana-appindicator3-0.1` with its matching header. This uses the existing
+AppIndicator dependency/provider rather than introducing another desktop stack.
+
+The openSUSE container setup includes the explicitly approved `dejavu-fonts`
+package: fontconfig alone did not provide a usable font for the headless Swing
+checks in minimal Leap images. Tumbleweed first performs a normal distribution
+upgrade in the disposable image so its rolling repository and base package set
+agree, rather than forcing incompatible package versions.
+
+The worker's package setup is separate from the public `make dependencies`
+helper. Passing these builds does not verify that helper. Its APT branch still
+requests OpenJDK 17 explicitly and is not yet suitable for Debian 13 repositories
+that provide Java 21 instead. A proposed Java-17-or-newer provider fallback and
+real helper invocation inside containers require the pending explicit dependency
+approval. No public helper change or host package installation is included here.
