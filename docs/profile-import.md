@@ -38,7 +38,7 @@ Supported actions:
 
 Printed G1–G22 map to internal indices 0–21. Logitech G23–G25 map to thumb buttons/joystick press (33–35). G26–G29 map clockwise from up to the driver's directional keys (36, 38, 39, 37). Validate these controls on your device as part of testing.
 
-- Left/right/middle/back/forward mouse buttons, common media tasks (track navigation, play/pause, stop, mute, volume), and editing/zoom/close-window hotkeys. See the [explicit task mapping and limits](windows-command-mapping.md) for every supported task and its Linux output.
+- Left/right/middle/back/forward mouse buttons, four wheel directions, double-click, common media tasks (track navigation, play/pause, stop, mute, volume), and editing/zoom/close-window hotkeys. See the [explicit task mapping and limits](windows-command-mapping.md) for every supported task and its Linux output, and [mouse-action semantics](windows-mouse-actions.md) for wheel/click playback and driver compatibility.
 
 The entire Windows command list is retained, including unassigned and hidden commands. Each command keeps its source GUID, attributes (including color, hidden/original/backup flags), and source command XML. Active assignments refer to stable command IDs rather than copying action data; equal action sequences with different Windows GUIDs remain distinct commands. Source XML is reference metadata, not a Windows XML export facility, and editing a local command does not rewrite that reference XML.
 
