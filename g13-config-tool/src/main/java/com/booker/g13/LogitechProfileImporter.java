@@ -15,7 +15,13 @@ public final class LogitechProfileImporter {
     private static final String DEVICE = "Logitech.Gaming.LeftHandedController";
     public record Result(String name, String sourceGuid, List<String> windowsTargets,
                          Properties[] banks, List<Properties> macros, List<String> warnings,
-                         int importedAssignments, List<Properties> commands) {}
+                         int importedAssignments, List<Properties> commands, String sourceProfileXml) {
+        public Result(String name, String sourceGuid, List<String> windowsTargets,
+                      Properties[] banks, List<Properties> macros, List<String> warnings,
+                      int importedAssignments, List<Properties> commands) {
+            this(name, sourceGuid, windowsTargets, banks, macros, warnings, importedAssignments, commands, "");
+        }
+    }
 
     public static Result read(Path source) throws IOException {
         if (Files.size(source) > 4 * 1024 * 1024) throw new IOException("Profile exceeds the 4 MiB limit.");
@@ -119,7 +125,7 @@ public final class LogitechProfileImporter {
             }
         }
         for (Element script : children(profile, "script")) if (!script.getTextContent().isBlank()) {
-            warnings.add("Lua scripts are not imported or executed."); break;
+            warnings.add("Lua source is retained in source-profile.xml for reference only; it is not executed."); break;
         }
         warnings.add("Only explicit active G13 assignments are imported. Missing assignments remain unassigned; M1–M3 switch layouts by default.");
         if (!targets.isEmpty()) warnings.add("Windows executable paths are saved for reference; use Choose running application in the profile sidebar for Linux or Wine/Proton programs.");
@@ -159,7 +165,7 @@ public final class LogitechProfileImporter {
         for (Properties bank : banks) bank.setProperty("format", "3");
         String name = profile.getAttribute("name").strip();
         return new Result(name.isEmpty() ? "Imported profile" : name, profile.getAttribute("guid"),
-                List.copyOf(targets), banks, List.copyOf(macros), warnings.messages(), count, List.copyOf(commands));
+                List.copyOf(targets), banks, List.copyOf(macros), warnings.messages(), count, List.copyOf(commands), sourceXml(profile));
     }
 
     // LGS G23/G24/G25 are thumb buttons/press; G26..29 run clockwise from up.
