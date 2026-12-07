@@ -288,10 +288,12 @@ public class G13 extends JPanel {
         lastDriverState = null;
         g13Label.clearHardwareState();
         profileSidebar.setActiveProfile(null);
+        profileSidebar.setForegroundStatus("unavailable");
     }
 
     // Driven by the background timer, independent of window or keyboard focus.
     void applyDriverState(DriverState.Snapshot snapshot) {
+        profileSidebar.setForegroundStatus(snapshot.foregroundStatus());
         profileSidebar.setActiveProfile(snapshot.bindingsLoaded() ? snapshot.profileId() : null);
         g13Label.setHardwareState(snapshot.pressedKeys(), snapshot.pressEvents(), System.nanoTime());
         boolean layoutChanged = lastDriverState == null || snapshot.layout() != lastDriverState.layout()

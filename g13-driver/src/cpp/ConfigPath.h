@@ -15,6 +15,7 @@ public:
     /** Resolve persistent, running-application, and default profile rules. */
     static std::string getSelectedProfileId();
     static std::string getActiveProfileDir();
+    static bool foregroundSelection();
     /** Runtime status shared with the configuration UI. */
     static std::string getStatePath();
     /**

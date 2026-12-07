@@ -666,6 +666,7 @@ public class ProfileGuiTest {
                 render(quickPreview.panel(), Path.of(args[0]).resolveSibling("g13-special-key.png"));
                 checkDropdownClicks();
                 UiTheme.apply(false);
+                ForegroundGuiTest.run(Path.of(args[0]));
                 Properties validState = new Properties();
                 validState.setProperty("profile", "default");
                 validState.setProperty("layout", "2");
@@ -885,7 +886,7 @@ public class ProfileGuiTest {
                         "hover description lost the full binding or physical key name");
                 checkActiveProfiles(gui, store, saved);
                 gui.setSize(gui.getPreferredSize());
-                ProfileImportTest.check(checkDropdownUis(gui) == 2, "main form dropdown coverage changed");
+                ProfileImportTest.check(checkDropdownUis(gui) == 3, "main form dropdown coverage changed");
                 BufferedImage light = render(gui, Path.of(args[0]));
                 checkbox(sidebar, "Dark mode").doClick();
                 ProfileImportTest.check(UiTheme.isDark(), "dark-mode control did not apply the theme");
@@ -893,7 +894,7 @@ public class ProfileGuiTest {
                         "dark-mode preference was not persisted");
                 SwingUtilities.updateComponentTreeUI(gui);
                 Path darkPath = Path.of(args[0]).resolveSibling("g13-ui-dark.png");
-                ProfileImportTest.check(checkDropdownUis(gui) == 2, "theme switch lost form-wide dropdown handling");
+                ProfileImportTest.check(checkDropdownUis(gui) == 3, "theme switch lost form-wide dropdown handling");
                 BufferedImage dark = render(gui, darkPath);
                 ProfileImportTest.check(light.getRGB(1, 1) != dark.getRGB(1, 1), "dark mode did not change the application surface");
                 checkHardwareHighlights(imageMap, Path.of(args[0]).resolveSibling("g13-hardware-pressed.png"));

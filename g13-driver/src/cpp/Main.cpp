@@ -19,6 +19,7 @@
 #include <libappindicator/app-indicator.h>
 
 #include "G13.h"
+#include "Foreground.h"
 #include "Output.h"
 
 // --- Global Variables ---
@@ -170,6 +171,7 @@ static void quit_driver(GtkMenuItem *item, gpointer user_data) {
     if(indicator) {
         app_indicator_set_status(indicator, APP_INDICATOR_STATUS_PASSIVE);
     }
+    Foreground::stop();
     UInput::close_uinput();
     libusb_exit(ctx);
     syslog(LOG_INFO, "Shutdown complete.");
@@ -204,6 +206,7 @@ extern "C" int main(int argc, char *argv[]) {
     signal(SIGTERM, signal_handler);
 
     // 5. Create UI and start background threads
+    Foreground::start();
     create_tray_icon();
     syslog(LOG_INFO, "G13 driver started. Tray icon is active.");
     
@@ -211,6 +214,7 @@ extern "C" int main(int argc, char *argv[]) {
         device_thread = std::thread(device_management_thread_loop);
     } catch (const std::system_error& e) {
         syslog(LOG_ERR, "Failed to create device management thread: %s", e.what());
+        Foreground::stop();
         UInput::close_uinput();
         libusb_exit(ctx);
         return 1;
