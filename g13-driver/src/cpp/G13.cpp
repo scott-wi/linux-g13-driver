@@ -84,6 +84,11 @@ G13::G13(libusb_device *device) {
 }
 
 G13::~G13() {
+    // Release passthrough buttons and stop/join macros before losing the handler.
+    for (auto& action : actions) if (action) action->set(0);
+    actions.clear();
+    // uinput outlives this device handler on disconnect and orderly shutdown.
+    if (stick_mode == STICK_ABSOLUTE) center_joystick();
     cleanup_fifo(); 
     if (!this->loaded) return;
     libusb_release_interface(this->handle, 0);
@@ -340,6 +345,10 @@ void G13::loadBindings() {
         if (action) action->set(0);
         action = std::make_unique<G13Action>();
     }
+    // A reload may follow a bank/profile/mode change, or fail to load bindings.
+    // Clear the preceding position immediately; the next USB report supplies the
+    // current raw position if the destination uses analog mode.
+    center_joystick();
     std::fill(std::begin(bank_targets), std::end(bank_targets), -1);
     stick_mode = STICK_KEYS;
 
@@ -447,6 +456,12 @@ int G13::read() {
         UInput::send_event(EV_SYN, SYN_REPORT, 0);
     }
     return 0;
+}
+
+void G13::center_joystick() {
+    UInput::send_event(EV_ABS, ABS_X, G13_STICK_CENTER);
+    UInput::send_event(EV_ABS, ABS_Y, G13_STICK_CENTER);
+    UInput::send_event(EV_SYN, SYN_REPORT, 0);
 }
 
 void G13::parse_joystick(unsigned char *buf) {

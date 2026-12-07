@@ -31,6 +31,18 @@ static bool contains(int code, int value) {
     for (auto [type, c, v] : events) if (type == EV_KEY && c == code && v == value) return true;
     return false;
 }
+static bool contains_axis(int code, int value) {
+    std::lock_guard<std::mutex> lock(eventsMutex);
+    return std::find(events.begin(), events.end(), std::tuple<int,int,int>{EV_ABS, code, value}) != events.end();
+}
+static bool contains_center_frame() {
+    std::lock_guard<std::mutex> lock(eventsMutex);
+    for (size_t i = 0; i + 2 < events.size(); ++i)
+        if (events[i] == std::tuple<int,int,int>{EV_ABS, ABS_X, 128}
+                && events[i + 1] == std::tuple<int,int,int>{EV_ABS, ABS_Y, 128}
+                && events[i + 2] == std::tuple<int,int,int>{EV_SYN, SYN_REPORT, 0}) return true;
+    return false;
+}
 int main(int argc, char** argv) {
     assert(argc == 2);
     setenv("XDG_CONFIG_HOME", argv[1], 1);
@@ -285,6 +297,29 @@ int main(int argc, char** argv) {
         device.parse_key(G13_KEY_G2, released);
         assert(contains(32, 1) && contains(32, 0));
     }
+    for (const char* mode : {"none", "pressed", "toggle", "count"}) for (int transition = 0; transition < 3; ++transition) {
+        std::ofstream(root + "/persistent-profile") << "default\n";
+        std::ofstream(root + "/commands/lifecycle.properties")
+            << "action=s\nsequence=kd.54,d.60000,ku.54\nrepeatmode=" << mode << "\nrepeatcount=3\nrepeatdelay=0\n";
+        std::ofstream(root + "/bindings-0.properties") << "format=3\nG0=q,lifecycle\nG1=p,k.61\nG30=b,1\n";
+        { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); }
+        {
+            G13 device(nullptr); device.loadBindings();
+            device.actions[0]->set(1);
+            if (std::string(mode) != "pressed") device.actions[0]->set(0);
+            device.actions[1]->set(1);
+            for (int i = 0; i < 200 && !contains(54, 1); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            assert(contains(54, 1) && contains(61, 1) && !contains(54, 0));
+            if (transition == 0) device.handle_key_state(G13_KEY_M2, 1);
+            if (transition == 1) {
+                std::ofstream(root + "/persistent-profile") << id << '\n';
+                device.last_profile_scan = 0; device.check_for_config_update();
+            }
+            if (transition != 2) assert(contains(54, 0) && contains(61, 0));
+        }
+        assert(contains(54, 0) && contains(61, 0)); // teardown also cancels every mode and releases passthrough keys
+    }
+    std::ofstream(root + "/persistent-profile") << "default\n";
     {
         auto count_event = [](int type, int code, int value) {
             std::lock_guard<std::mutex> lock(eventsMutex);
@@ -349,6 +384,24 @@ int main(int argc, char** argv) {
         held.set(1); held.set(0); held.set(1); // re-press during cancellation must restart
         for (int i = 0; i < 200 && count(52, 1) == stopped; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         assert(count(52, 1) > stopped); held.set(0);
+        int zero_before = count(53, 1);
+        auto zero_started = std::chrono::steady_clock::now();
+        {
+            MacroAction zero("kd.53,ku.53"); zero.setRepeats(3); zero.setRepeatDelay(0); zero.set(1); zero.set(0);
+            for (int i = 0; i < 200 && count(53, 0) < zero_before + 3; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        assert(count(53, 1) == zero_before + 3 && count(53, 0) == zero_before + 3);
+        assert(std::chrono::steady_clock::now() - zero_started >= std::chrono::milliseconds(2));
+        MacroAction toggle("kd.55,d.60000,ku.55"); toggle.setRepeats(-1);
+        int toggle_before = count(55, 1);
+        for (int i = 0; i < 30; ++i) {
+            toggle.set(1); toggle.set(0);
+            for (int wait = 0; wait < 200 && count(55, 1) < toggle_before + i + 1; ++wait)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            assert(count(55, 1) == toggle_before + i + 1);
+            toggle.set(1); toggle.set(0); // cancel during the long delay and immediately allow another toggle
+            assert(count(55, 0) == toggle_before + i + 1);
+        }
     }
     {
         { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); }
@@ -401,13 +454,76 @@ int main(int argc, char** argv) {
         assert(!device.hardware_pressed[1]); // synthetic output does not masquerade as physical input
     }
     {
+        auto clear_events = [] { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); };
+        std::ofstream(root + "/persistent-profile") << "default\n";
+        std::ofstream(root + "/bindings-0.properties") << "format=2\nstick=absolute\nG35=p,k.289\nG33=p,k.272\nG0=b,1\n";
+        std::ofstream(root + "/bindings-1.properties") << "format=2\nstick=keys\nG36=p,k.17\nG39=p,k.31\nG33=p,k.273\n";
+        unsigned char deflected[G13_REPORT_SIZE] = {}, centered[G13_REPORT_SIZE] = {};
+        deflected[1] = 0; deflected[2] = 255;
+        centered[1] = centered[2] = 128;
+        clear_events();
+        {
+            G13 device(nullptr); device.loadBindings();
+            assert(device.stick_mode == STICK_ABSOLUTE && contains_center_frame());
+            clear_events();
+            device.parse_joystick(deflected);
+            assert(contains_axis(ABS_X, 0) && contains_axis(ABS_Y, 255)); // raw full-range output
+            device.handle_key_state(35, 1); device.handle_key_state(33, 1);
+            assert(contains(289, 1) && contains(272, 1));
+            clear_events();
+            device.loadBindings(); // same-profile, same-mode edits reset old axes and held buttons
+            assert(contains_center_frame() && contains(289, 0) && contains(272, 0));
+            assert(device.stick_mode == STICK_ABSOLUTE);
+            clear_events();
+            device.parse_joystick(deflected);
+            assert(contains_axis(ABS_X, 0) && contains_axis(ABS_Y, 255)); // next report resumes current position
+            device.handle_key_state(33, 0); device.handle_key_state(33, 1);
+            assert(contains(272, 1)); // thumb binding survived reload
+            clear_events();
+            device.handle_key_state(0, 1); device.handle_key_state(0, 0); // G-key bank switch to mapped keys
+            assert(device.bindings == 1 && device.stick_mode == STICK_KEYS);
+            assert(contains_center_frame() && contains(272, 0));
+            clear_events();
+            device.parse_joystick(deflected);
+            assert(contains(31, 1) && !contains_axis(ABS_X, 0) && !contains_axis(ABS_Y, 255));
+            device.handle_key_state(33, 0); device.handle_key_state(33, 1);
+            assert(contains(273, 1)); // destination thumb binding remains independent of stick mode
+            std::ofstream(dir + "/bindings-1.properties") << "format=2\nstick=absolute\nG35=p,k.289\n";
+            std::ofstream(root + "/persistent-profile") << id << '\n';
+            clear_events(); device.last_profile_scan = 0; device.check_for_config_update();
+            assert(device.profile_directory == dir && device.bindings == 1 && device.stick_mode == STICK_ABSOLUTE);
+            assert(contains(31, 0) && contains(273, 0) && contains_center_frame()); // mapped -> analog
+            device.parse_joystick(deflected);
+            std::ofstream(root + "/bindings-1.properties") << "format=2\nstick=absolute\nG35=p,k.289\n";
+            std::ofstream(root + "/persistent-profile") << "default\n";
+            clear_events(); device.last_profile_scan = 0; device.check_for_config_update();
+            assert(device.profile_directory == root && device.stick_mode == STICK_ABSOLUTE && contains_center_frame());
+            clear_events(); device.parse_joystick(centered);
+            assert(contains_axis(ABS_X, 128) && contains_axis(ABS_Y, 128));
+            assert(!device.hardware_pressed[36] && !device.hardware_pressed[37]
+                    && !device.hardware_pressed[38] && !device.hardware_pressed[39]);
+            device.parse_joystick(deflected); device.handle_key_state(35, 1);
+            device.actions[2] = std::make_unique<MacroAction>("kd.20,d.60000,ku.20");
+            static_cast<MacroAction*>(device.actions[2].get())->setRepeats(-1);
+            device.actions[2]->set(1); device.actions[2]->set(0);
+            for (int i = 0; i < 200 && !contains(20, 1); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            assert(contains(20, 1) && !contains(20, 0));
+            clear_events();
+        } // disconnect/shutdown destruction centers axes, releases buttons and cancels macros
+        assert(contains_center_frame() && contains(289, 0) && contains(20, 0));
+    }
+    {
         // An unwritable configuration path must never acknowledge loaded bindings.
         std::string blocked = std::string(argv[1]) + "/blocked";
         std::ofstream(blocked) << "not a directory\n";
         setenv("XDG_CONFIG_HOME", blocked.c_str(), 1);
         G13 device(nullptr);
+        device.stick_mode = STICK_ABSOLUTE;
+        unsigned char deflected[G13_REPORT_SIZE] = {};
+        device.parse_joystick(deflected);
+        { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); }
         device.loadBindings();
-        assert(!device.bindings_loaded);
+        assert(!device.bindings_loaded && contains_center_frame());
         std::ifstream state(std::string(argv[1]) + "/g13-state.properties");
         std::string contents((std::istreambuf_iterator<char>(state)), std::istreambuf_iterator<char>());
         assert(contents.find("bindings-loaded=false") != std::string::npos);

@@ -11,6 +11,7 @@
 #define G13_REPORT_SIZE 8       // Size of the input report from the G13 (in bytes).
 #define G13_LCD_BUFFER_SIZE 0x3c0 // Size of the buffer for the LCD screen.
 #define G13_NUM_KEYS 40         // Total number of logical keys, including stick directions.
+#define G13_STICK_CENTER 128    // Neutral point of the raw 0-255 joystick axes.
 
 /**
  * @enum stick_mode_t

@@ -224,6 +224,13 @@ public final class LogitechProfileImporter {
         }
         if (type.equals("joystick")) {
             if (repeat.equals("pressed") || repeat.equals("toggle")) throw new IllegalArgumentException("joystick actions cannot repeat");
+            if (!children(action, null).isEmpty() || !action.getTextContent().isBlank())
+                throw new IllegalArgumentException("unsupported joystick settings/content");
+            for (int i = 0; i < action.getAttributes().getLength(); i++) {
+                Node attribute = action.getAttributes().item(i);
+                if (!XMLConstants.XMLNS_ATTRIBUTE_NS_URI.equals(attribute.getNamespaceURI()))
+                    throw new IllegalArgumentException("unsupported joystick setting: " + attribute.getNodeName());
+            }
             return "joystick";
         }
         if (type.equals("textblock")) return convertText(action, macro, macros);

@@ -52,6 +52,7 @@ private:
     void parse_bindings_from_stream(std::istream& stream);
     int  read();
     void parse_joystick(unsigned char *buf);
+    void center_joystick();
     void handle_key_state(int key, int pressed);
     void parse_key(int key, unsigned char *byte);
     void parse_keys(unsigned char *buf);
