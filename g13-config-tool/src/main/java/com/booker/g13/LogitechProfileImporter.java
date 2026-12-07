@@ -56,7 +56,8 @@ public final class LogitechProfileImporter {
             banks[i].setProperty("G30", "b,1");
             banks[i].setProperty("G31", "b,2");
         }
-        List<String> warnings = new ArrayList<>();
+        ImportWarnings warnings = new ImportWarnings();
+        Map<String, String> originalXml = new HashMap<>();
         List<String> targets = new ArrayList<>();
         for (Element target : children(profile, "target")) targets.add(target.getAttribute("path"));
         Map<String, Element> definitions = new LinkedHashMap<>();
@@ -78,13 +79,13 @@ public final class LogitechProfileImporter {
                 String context = assignment.getAttribute("contextid");
                 String state = assignment.getAttribute("shiftstate");
                 String label = "M" + state + " " + context;
-                Element macro = definitions.get(assignment.getAttribute("macroguid"));
+                String guid = assignment.getAttribute("macroguid");
+                Element macro = definitions.get(guid);
                 try {
                     int bank = Integer.parseInt(state) - 1;
                     int key = contextKey(context);
                     if (bank < 0 || bank > 2 || key < 0) throw new IllegalArgumentException("unsupported button or bank");
                     if (!seen.add(bank + ":" + key)) throw new IOException("Duplicate active assignment: " + label);
-                    String guid = assignment.getAttribute("macroguid");
                     if (macro == null) throw new IllegalArgumentException("missing action " + guid);
                     String binding = converted.get(guid);
                     if (binding == null) {
@@ -99,8 +100,8 @@ public final class LogitechProfileImporter {
                     accepted.put(bank + ":" + key, guid);
                     count++;
                 } catch (IllegalArgumentException e) {
-                    warnings.add(label + ": " + e.getMessage() + "; left unassigned."
-                            + (macro == null ? "" : "\nOriginal command: " + sourceXml(macro)));
+                    warnings.add(label + ": " + e.getMessage() + "; left unassigned.",
+                            macro == null ? null : () -> originalXml.computeIfAbsent(guid, ignored -> sourceXml(macro)));
                 }
             }
         }
@@ -134,7 +135,7 @@ public final class LogitechProfileImporter {
             catch (IllegalArgumentException error) { binding = "unsupported"; failure = error.getMessage(); }
             Properties command = CommandStore.fromBinding(id, element.getAttribute("name"), binding, macros);
             command.setProperty("source.guid", guid);
-            command.setProperty("source.xml", sourceXml(element));
+            command.setProperty("source.xml", originalXml.computeIfAbsent(guid, ignored -> sourceXml(element)));
             for (int i = 0; i < element.getAttributes().getLength(); i++) {
                 Node attribute = element.getAttributes().item(i);
                 command.setProperty("source." + attribute.getNodeName(), attribute.getNodeValue());
@@ -158,7 +159,7 @@ public final class LogitechProfileImporter {
         for (Properties bank : banks) bank.setProperty("format", "3");
         String name = profile.getAttribute("name").strip();
         return new Result(name.isEmpty() ? "Imported profile" : name, profile.getAttribute("guid"),
-                List.copyOf(targets), banks, List.copyOf(macros), List.copyOf(warnings), count, List.copyOf(commands));
+                List.copyOf(targets), banks, List.copyOf(macros), warnings.messages(), count, List.copyOf(commands));
     }
 
     // LGS G23/G24/G25 are thumb buttons/press; G26..29 run clockwise from up.
