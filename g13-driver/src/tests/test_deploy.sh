@@ -39,7 +39,7 @@ test_update_rollback() {
     run_deploy install
     run_deploy install
     [[ ! -e $root/previous ]]
-    assert_contains "$stage$XDG_DATA_HOME/applications/linux-g13-driver.desktop" 'Exec="'"$XDG_DATA_HOME"'/linux-g13-driver/current/bin/g13-gui"'
+    assert_contains "$stage$XDG_DATA_HOME/applications/linux-g13-driver.desktop" 'Exec="'"$XDG_DATA_HOME"'/linux-g13-driver/current/bin/g13-gui" --journal'
     first=$release
     make_release g13-test-two
     run_deploy install
@@ -94,7 +94,7 @@ test_system_layout() {
     assert_eq "$(readlink "$stage/usr/local/bin/g13-gui")" /usr/local/lib/linux-g13-driver/current/bin/g13-gui
     [[ -f $stage/etc/udev/rules.d/99-g13.rules ]]
     desktop=$stage/usr/local/share/applications/linux-g13-driver.desktop
-    assert_contains "$desktop" 'Exec="/usr/local/lib/linux-g13-driver/current/bin/g13-gui"'
+    assert_contains "$desktop" 'Exec="/usr/local/lib/linux-g13-driver/current/bin/g13-gui" --journal'
     assert_contains "$desktop" 'Type=Application'
     assert_contains "$desktop" 'Icon=input-gaming'
     assert_contains "$desktop" 'Terminal=false'
@@ -125,6 +125,9 @@ test_user_layout_and_launchers() {
     assert_contains "$base/output" 'two words'
     assert_contains "$base/output" "$root/releases/g13-test-one/bin/g13-gui"
     "$root/current/bin/g13-gui" 'two words' > "$base/output"
+    assert_eq "$(cat "$base/output")" "$(printf '%s\n' -jar "$root/releases/g13-test-one/share/java/Linux-G13-GUI.jar" 'two words')"
+    # This test's PATH omits systemd-cat. The desktop launch still starts Java.
+    "$root/current/bin/g13-gui" --journal 'two words' > "$base/output"
     assert_eq "$(cat "$base/output")" "$(printf '%s\n' -jar "$root/releases/g13-test-one/share/java/Linux-G13-GUI.jar" 'two words')"
 }
 

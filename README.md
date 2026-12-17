@@ -118,6 +118,8 @@ View Logs:
 journalctl --user -u g13 -f
 ```
 
+The service journal includes driver shutdowns, USB failures, and output from a configuration window opened through the tray. See [Crash diagnostics](docs/releases.md#crash-diagnostics) for application-menu launches and crash reports.
+
 Restart Driver:
 
 ```bash

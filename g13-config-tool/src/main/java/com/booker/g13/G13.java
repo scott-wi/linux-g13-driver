@@ -466,22 +466,33 @@ public class G13 extends JPanel {
 	 * @param args Command line arguments (not used).
 	 */
 	public static void main(String[] args) {
-		// Ensure all UI operations are performed on the Event Dispatch Thread (EDT).
+        System.err.printf("Starting G13 configuration GUI (version %s, Java %s)%n",
+                VERSION, Runtime.version());
         SwingUtilities.invokeLater(() -> {
-            UiTheme.initialize();
-
-            final JFrame frame = new JFrame("G13 Configuration Tool, Version " + VERSION);
-            frame.setIconImage(ImageMap.G13_KEYPAD.getImage());
-            frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-
-            final G13 g13 = new G13();
-            frame.getContentPane().add(g13, BorderLayout.CENTER);
-
-            frame.pack(); // Size the frame to fit its contents.
-            frame.setMinimumSize(new Dimension(Math.max(1100, g13.getMinimumSize().width
-                    + frame.getInsets().left + frame.getInsets().right), 720));
-            frame.setLocationRelativeTo(null); // Center the frame on the screen.
-            frame.setVisible(true);
+            try {
+                showWindow();
+            } catch (RuntimeException | Error failure) {
+                System.err.println("G13 configuration GUI startup failed");
+                failure.printStackTrace(System.err);
+                System.exit(1);
+            }
         });
 	}
+
+    private static void showWindow() {
+        UiTheme.initialize();
+
+        final JFrame frame = new JFrame("G13 Configuration Tool, Version " + VERSION);
+        frame.setIconImage(ImageMap.G13_KEYPAD.getImage());
+        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+
+        final G13 g13 = new G13();
+        frame.getContentPane().add(g13, BorderLayout.CENTER);
+
+        frame.pack();
+        frame.setMinimumSize(new Dimension(Math.max(1100, g13.getMinimumSize().width
+                + frame.getInsets().left + frame.getInsets().right), 720));
+        frame.setLocationRelativeTo(null);
+        frame.setVisible(true);
+    }
 }

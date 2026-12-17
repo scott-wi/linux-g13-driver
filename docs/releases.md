@@ -108,6 +108,27 @@ These are standalone local releases, not distro-owned RPM/DEB packages. See the
 [Filesystem Hierarchy Standard](https://www.debian.org/doc/packaging-manuals/fhs/fhs-3.0.html)
 and [systemd unit search paths](https://github.com/systemd/systemd/blob/main/man/systemd.unit.xml).
 
+## Crash diagnostics
+
+Check the service status and journal around the time the tray or device stopped
+responding. The journal records the release, USB device lifecycle, shutdown
+reason, and any reported C++ exception. Repeated USB and virtual input failures
+are summarized to keep other diagnostics visible.
+
+```sh
+systemctl --user status g13.service
+journalctl --user -u g13.service --since "1 hour ago" --no-pager
+```
+
+The service journal also captures output, exit status, and terminating signals
+from the GUI opened through the tray. For **G13 Configuration** opened through
+the desktop menu, use `journalctl --user -t g13-gui --since "1 hour ago"` on
+systems with a journal. A terminal launch writes diagnostics to that terminal.
+
+If the journal reports a core dump and the system collects them, run
+`coredumpctl list` and use the matching PID with `coredumpctl info`.
+Review journal excerpts and crash data for private information before sharing.
+
 ## Device permissions and migration
 
 A user installation does not invoke sudo. If device permissions are not already

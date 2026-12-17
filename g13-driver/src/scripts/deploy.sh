@@ -207,7 +207,7 @@ temporaries+=("$generated_desktop")
 {
     printf '%s\n' '# Managed by the G13 release installer.' '[Desktop Entry]' \
         'Type=Application' 'Name=G13 Configuration' 'Comment=Configure Logitech G13 profiles, bindings, and macros'
-    printf 'Exec="%s"\n' "$gui"
+    printf 'Exec="%s" --journal\n' "$gui"
     printf '%s\n' 'Icon=input-gaming' 'Terminal=false' 'Categories=Settings;HardwareSettings;' \
         'Keywords=Logitech;G13;keypad;profiles;macros;'
 } > "$generated_desktop"

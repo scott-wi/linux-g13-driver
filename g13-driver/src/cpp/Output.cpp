@@ -15,6 +15,7 @@
 
 #include "Output.h"
 #include "Constants.h"
+#include "LogThrottle.h"
 
 using namespace std;
 
@@ -25,6 +26,10 @@ int UInput::joystick_file = -1;
 std::mutex UInput::plock;
 
 namespace {
+enum Device { Keyboard, Pointer, Joystick, DeviceCount };
+constexpr const char* device_names[] = {"G13 Keyboard", "G13 Pointer", "G13 Joystick"};
+LogThrottle write_failures[DeviceCount];
+
 bool pointer_button(int code) {
     return code >= BTN_MOUSE && code <= BTN_TASK;
 }
@@ -81,26 +86,30 @@ void UInput::send_event(int type, int code, int val) {
 	event.value = val;
 
 	// Write the event structure to the uinput file descriptor.
-    int targets[3];
+    const int files[] = {keyboard_file, pointer_file, joystick_file};
+    Device targets[DeviceCount];
     int count = 0;
     if (type == EV_SYN) {
-        targets[count++] = keyboard_file;
-        targets[count++] = pointer_file;
-        targets[count++] = joystick_file;
+        targets[count++] = Keyboard;
+        targets[count++] = Pointer;
+        targets[count++] = Joystick;
     } else if (type == EV_ABS || (type == EV_KEY && joystick_button(code))) {
-        targets[count++] = joystick_file;
+        targets[count++] = Joystick;
     } else if (type == EV_REL || (type == EV_KEY && pointer_button(code))) {
-        targets[count++] = pointer_file;
+        targets[count++] = Pointer;
     } else {
-        targets[count++] = keyboard_file;
+        targets[count++] = Keyboard;
     }
     for (int i = 0; i < count; ++i) {
-        int target = targets[i];
+        const Device device = targets[i];
+        const int target = files[device];
         if (target < 0) continue;
-        ssize_t written = write(target, &event, sizeof(event));
-        if (written != static_cast<ssize_t>(sizeof(event)))
-            syslog(LOG_ERR, "Failed to emit uinput event type=%d code=%d value=%d: %s",
-                    type, code, val, written < 0 ? strerror(errno) : "short write");
+        const ssize_t written = write(target, &event, sizeof(event));
+        if (written == static_cast<ssize_t>(sizeof(event))) continue;
+        const int write_error = errno;
+        if (auto suppressed = write_failures[device].record_failure())
+            syslog(LOG_ERR, "uinput write failed for %s: %s (%u previous failures suppressed)",
+                   device_names[device], written < 0 ? strerror(write_error) : "short write", *suppressed);
     }
 #ifdef G13_INPUT_DEBUG
     const char* input_debug = getenv("G13_INPUT_DEBUG");
@@ -127,6 +136,7 @@ void UInput::close_uinput() {
     close_device(keyboard_file);
     close_device(pointer_file);
     close_device(joystick_file);
+    for (auto& failure : write_failures) failure = {};
 }
 
 /**
@@ -157,7 +167,7 @@ bool UInput::create_uinput() {
     }
 
     uinput_user_dev keyboard{};
-    snprintf(keyboard.name, UINPUT_MAX_NAME_SIZE, "%s", "G13 Keyboard");
+    snprintf(keyboard.name, UINPUT_MAX_NAME_SIZE, "%s", device_names[Keyboard]);
     keyboard.id = {BUS_USB, G13_VENDOR_ID, G13_PRODUCT_ID, 1};
     if (!set_capability(keyboard_file, UI_SET_EVBIT, EV_KEY, keyboard.name)) { close_uinput(); return false; }
     for (int code = 1; code <= KEY_MAX; ++code)
@@ -166,7 +176,7 @@ bool UInput::create_uinput() {
     if (!finish_device(keyboard_file, keyboard, keyboard.name)) { close_uinput(); return false; }
 
     uinput_user_dev pointer{};
-    snprintf(pointer.name, UINPUT_MAX_NAME_SIZE, "%s", "G13 Pointer");
+    snprintf(pointer.name, UINPUT_MAX_NAME_SIZE, "%s", device_names[Pointer]);
     pointer.id = {BUS_USB, G13_VENDOR_ID, G13_PRODUCT_ID, 1};
     if (!set_capability(pointer_file, UI_SET_EVBIT, EV_KEY, pointer.name)
             || !set_capability(pointer_file, UI_SET_EVBIT, EV_REL, pointer.name)
@@ -179,7 +189,7 @@ bool UInput::create_uinput() {
     if (!finish_device(pointer_file, pointer, pointer.name)) { close_uinput(); return false; }
 
     uinput_user_dev joystick{};
-    snprintf(joystick.name, UINPUT_MAX_NAME_SIZE, "%s", "G13 Joystick");
+    snprintf(joystick.name, UINPUT_MAX_NAME_SIZE, "%s", device_names[Joystick]);
     joystick.id = {BUS_USB, G13_VENDOR_ID, G13_PRODUCT_ID, 1};
     joystick.absmin[ABS_X] = joystick.absmin[ABS_Y] = 0;
     joystick.absmax[ABS_X] = joystick.absmax[ABS_Y] = 0xff;

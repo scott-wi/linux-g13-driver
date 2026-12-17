@@ -4,6 +4,8 @@
 #include <cstdarg>
 #include <cstring>
 #include <cerrno>
+#include <cstdio>
+#include <string>
 #include <vector>
 #include <tuple>
 #include <algorithm>
@@ -12,9 +14,19 @@
 // Linker wrappers keep every uinput operation in memory; no real device is opened.
 static int next_file = 101;
 static bool fail_wheel = false;
+static bool fail_events = false;
 static std::vector<std::tuple<int, unsigned long, int>> capabilities;
 static std::vector<std::tuple<int, int, int, int>> output;
 static std::vector<int> closed;
+static std::vector<std::string> logs;
+extern "C" void __wrap_syslog(int, const char* format, ...) {
+    char message[256];
+    va_list arguments;
+    va_start(arguments, format);
+    std::vsnprintf(message, sizeof(message), format, arguments);
+    va_end(arguments);
+    logs.emplace_back(message);
+}
 extern "C" int __wrap_access(const char* path, int) {
     assert(std::strcmp(path, "/dev/input/uinput") == 0); return 0;
 }
@@ -31,6 +43,7 @@ extern "C" int __wrap_ioctl(int file, unsigned long request, ...) {
 extern "C" ssize_t __wrap_write(int file, const void* bytes, size_t size) {
     assert(file >= 101 && file <= 103);
     if (size == sizeof(input_event)) {
+        if (fail_events) { errno = EBADF; return -1; }
         const auto* event = static_cast<const input_event*>(bytes);
         output.emplace_back(file, event->type, event->code, event->value);
     } else assert(size == sizeof(uinput_user_dev));
@@ -52,6 +65,14 @@ int main() {
     assert(output.size() == 2 && std::get<0>(output[0]) == 101 && std::get<0>(output[1]) == 103);
     output.clear(); UInput::send_event(EV_SYN, SYN_REPORT, 0);
     assert(output.size() == 3); // sync all three devices
+    fail_events = true;
+    for (int report = 0; report < 100; ++report)
+        UInput::send_event(EV_SYN, SYN_REPORT, 0);
+    assert(logs.size() == 3);
+    assert(logs[0].find("G13 Keyboard") != std::string::npos);
+    assert(logs[1].find("G13 Pointer") != std::string::npos);
+    assert(logs[2].find("G13 Joystick") != std::string::npos);
+    fail_events = false;
     UInput::close_uinput(); assert(closed.size() == 3);
     next_file = 101; fail_wheel = true; closed.clear();
     assert(!UInput::create_uinput() && closed.size() == 3); // missing wheel capability is a fatal setup error
