@@ -466,8 +466,9 @@ public class G13 extends JPanel {
 	 * @param args Command line arguments (not used).
 	 */
 	public static void main(String[] args) {
-        System.err.printf("Starting G13 configuration GUI (version %s, Java %s)%n",
-                VERSION, Runtime.version());
+        String release = System.getenv().getOrDefault("G13_RELEASE", VERSION);
+        System.err.printf("Starting G13 configuration GUI (release %s, Java %s)%n",
+                release, Runtime.version());
         SwingUtilities.invokeLater(() -> {
             try {
                 showWindow();

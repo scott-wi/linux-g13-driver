@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 release_dir=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)
+G13_RELEASE=${release_dir##*/}
+export G13_RELEASE
 if [ "${1:-}" = --journal ]; then
     shift
     if [ -S /run/systemd/journal/stdout ] && command -v systemd-cat >/dev/null 2>&1; then
