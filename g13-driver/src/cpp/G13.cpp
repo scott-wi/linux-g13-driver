@@ -12,6 +12,7 @@
 #include <linux/uinput.h>
 #include <fcntl.h>
 #include <algorithm>
+#include <atomic>
 #include <sstream>
 #include <istream>
 #include <map>
@@ -29,7 +30,7 @@
 #include "Font.h"
 #include "ConfigPath.h" // NEW: Include Helper
 
-extern volatile sig_atomic_t daemon_keep_running;
+extern std::atomic<bool> daemon_keep_running;
 const int G13_MAX_MACROS = 200;
 
 std::string trim_string(const std::string& str) {
@@ -54,8 +55,9 @@ G13::G13(libusb_device *device) {
         bank_switch_held[i] = false;
     }
 
-    if (libusb_open(device, &handle) != 0) {
-        syslog(LOG_ERR, "Error opening G13 device");
+    int result = libusb_open(device, &handle);
+    if (result != 0) {
+        syslog(LOG_ERR, "Error opening G13 USB device: %s", libusb_error_name(result));
         return;
     }
 
@@ -65,8 +67,9 @@ G13::G13(libusb_device *device) {
         }
     }
 
-    if (libusb_claim_interface(handle, 0) < 0) {
-        syslog(LOG_ERR, "Cannot Claim Interface");
+    result = libusb_claim_interface(handle, 0);
+    if (result < 0) {
+        syslog(LOG_ERR, "Cannot claim G13 USB interface: %s", libusb_error_name(result));
         return;
     }
 
@@ -445,7 +448,9 @@ int G13::read() {
     }
     
     if (error && error != LIBUSB_ERROR_TIMEOUT) {
-        syslog(LOG_ERR, "Error while reading keys: %s", libusb_error_name(error));
+        if (auto suppressed = read_failures.record_failure())
+            syslog(LOG_ERR, "G13 USB input read failed: %s (%u previous failures suppressed)",
+                   libusb_error_name(error), *suppressed);
         return -1;
     }
 

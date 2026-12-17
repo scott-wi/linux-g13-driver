@@ -11,6 +11,7 @@
 
 #include "Constants.h"
 #include "G13Action.h"
+#include "LogThrottle.h"
 #include "Macro.h"
 
 class G13 {
@@ -51,6 +52,7 @@ private:
     std::unique_ptr<Macro> loadMacro(int id);
     void parse_bindings_from_stream(std::istream& stream);
     int  read();
+    LogThrottle read_failures;
     void parse_joystick(unsigned char *buf);
     void center_joystick();
     void handle_key_state(int key, int pressed);

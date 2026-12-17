@@ -9,12 +9,13 @@
 #include <iostream>
 #include <map>
 #include <algorithm>
-#include <csignal>
+#include <atomic>
+#include "LogThrottle.h"
 #include <libusb-1.0/libusb.h>
 #define private public
 #include "G13.h"
 #undef private
-volatile sig_atomic_t daemon_keep_running = 1;
+std::atomic<bool> daemon_keep_running{true};
 // No device is opened; control transfers are captured as no-ops.
 extern "C" int libusb_open(libusb_device*, libusb_device_handle**) { return LIBUSB_ERROR_NO_DEVICE; }
 extern "C" int libusb_control_transfer(libusb_device_handle*, uint8_t, uint8_t, uint16_t, uint16_t, unsigned char*, uint16_t, unsigned int) { return 0; }

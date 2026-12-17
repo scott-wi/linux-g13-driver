@@ -1,30 +1,26 @@
-#include <iostream> 
-#include <fstream>
-#include <vector>
+#include <atomic>
 #include <map>
-#include <string>
 #include <csignal>
 #include <cstdlib>
+#include <exception>
 #include <unistd.h>
 #include <thread>
-#include <mutex>
 #include <libusb-1.0/libusb.h>
-#include <iomanip>
-#include <libgen.h> 
-#include <sys/wait.h> 
-#include <syslog.h> 
+#include <sys/wait.h>
+#include <syslog.h>
 
 // Headers for the tray icon functionality
 #include <gtk/gtk.h>
+#include <glib-unix.h>
 #include <libappindicator/app-indicator.h>
 
 #include "G13.h"
+#include "LogThrottle.h"
 #include "Output.h"
 
 // --- Global Variables ---
-std::mutex g13_map_mutex;
 std::map<uint16_t, std::thread> g13_instances;
-volatile sig_atomic_t daemon_keep_running = 1;
+std::atomic<bool> daemon_keep_running{true};
 
 AppIndicator *indicator = NULL;
 libusb_context *ctx = nullptr;
@@ -32,6 +28,21 @@ std::thread device_thread;
 
 // --- Forward Declarations ---
 static void quit_driver(GtkMenuItem *item, gpointer user_data);
+
+static void log_terminate() noexcept {
+    if (auto exception = std::current_exception()) {
+        try {
+            std::rethrow_exception(exception);
+        } catch (const std::exception& error) {
+            syslog(LOG_CRIT, "G13 driver terminated with an uncaught exception: %s", error.what());
+        } catch (...) {
+            syslog(LOG_CRIT, "G13 driver terminated with an unknown uncaught exception");
+        }
+    } else {
+        syslog(LOG_CRIT, "G13 driver called std::terminate");
+    }
+    std::abort();
+}
 
 // --- Helper Functions ---
 uint16_t get_device_key(libusb_device *dev) {
@@ -48,18 +59,20 @@ void executeG13(libusb_device *dev) {
         g13.start(); 
     } // g13 destructor called here
 
-    // Cleanup after device disconnects
-    std::lock_guard<std::mutex> lock(g13_map_mutex);
-    if (g13_instances.find(key) != g13_instances.end()) {
-        // Thread is managed in the map
-    }
     libusb_unref_device(dev);
+    syslog(LOG_INFO, "G13 device handler ended (ID: %x)", key);
 }
 
 void find_and_manage_devices() {
+    static LogThrottle enumeration_failures;
     libusb_device **devs;
     ssize_t count = libusb_get_device_list(ctx, &devs);
-    if (count < 0) return;
+    if (count < 0) {
+        if (auto suppressed = enumeration_failures.record_failure())
+            syslog(LOG_WARNING, "Could not enumerate USB devices: %s (%u previous failures suppressed)",
+                   libusb_error_name(count), *suppressed);
+        return;
+    }
 
     for (int i = 0; i < count; i++) {
         libusb_device_descriptor desc;
@@ -68,7 +81,6 @@ void find_and_manage_devices() {
         if (desc.idVendor == G13_VENDOR_ID && desc.idProduct == G13_PRODUCT_ID) {
             uint16_t key = get_device_key(devs[i]);
             
-            std::lock_guard<std::mutex> lock(g13_map_mutex);
             if (g13_instances.find(key) == g13_instances.end()) {
                 syslog(LOG_INFO, "New G13 device connected (ID: %x). Starting handler thread.", key);
                 
@@ -89,37 +101,32 @@ void device_management_thread_loop() {
 }
 
 // --- Tray Icon and Main Application Logic ---
-static void show_gui(GtkMenuItem *item, gpointer user_data) {
-    syslog(LOG_INFO, "Attempting to start GUI via global command: g13-gui");
-
-    pid_t pid = fork();
-
-    if (pid == -1) {
-        syslog(LOG_ERR, "Failed to fork process for GUI start.");
-    } 
-    else if (pid == 0) {
-        // CHILD PROCESS
-        setsid(); // Detach from parent
-
-        // Redirect stdout/stderr to avoid cluttering driver logs
-        // Using strict checking to silence compiler warnings
-        if (freopen("/dev/null", "w", stdout) == NULL) {}
-        if (freopen("/dev/null", "w", stderr) == NULL) {}
-
-        // --- CHANGE START ---
-        // We now use the wrapper script 'g13-gui' which is in the system PATH (/usr/bin)
-        // This decouples the driver from knowing the JAR location.
-        execlp("g13-gui", "g13-gui", (char *)NULL);
-        // --- CHANGE END ---
-
-        // If we reach here, execlp failed (e.g. g13-gui not in PATH)
-        syslog(LOG_ERR, "Failed to execute 'g13-gui'. Is it installed in /usr/bin?");
-        _exit(1); 
-    } 
-    else {
-        // PARENT PROCESS
-        syslog(LOG_INFO, "GUI process started with PID: %d", pid);
+static void gui_exited(GPid pid, gint status, gpointer) {
+    if (WIFSIGNALED(status)) {
+        syslog(LOG_ERR, "G13 configuration GUI (PID %d) terminated by signal %d%s",
+               pid, WTERMSIG(status), WCOREDUMP(status) ? " (core dumped)" : "");
+    } else if (WIFEXITED(status)) {
+        const int code = WEXITSTATUS(status);
+        syslog(code == 0 ? LOG_INFO : LOG_ERR, "G13 configuration GUI (PID %d) exited with status %d",
+               pid, code);
     }
+    g_spawn_close_pid(pid);
+}
+
+static void show_gui(GtkMenuItem*, gpointer) {
+    gchar executable[] = "g13-gui";
+    gchar* argv[] = {executable, nullptr};
+    GPid pid;
+    GError* error = nullptr;
+    const auto flags = static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD);
+    // Keep the driver's stdout/stderr so GUI diagnostics reach the service journal.
+    if (!g_spawn_async(nullptr, argv, nullptr, flags, +[](gpointer) { setsid(); }, nullptr, &pid, &error)) {
+        syslog(LOG_ERR, "Could not launch G13 configuration GUI: %s", error->message);
+        g_error_free(error);
+        return;
+    }
+    g_child_watch_add(pid, gui_exited, nullptr);
+    syslog(LOG_INFO, "G13 configuration GUI started (PID %d)", pid);
 }
 
 static void create_tray_icon() {
@@ -140,16 +147,10 @@ static void create_tray_icon() {
     app_indicator_set_icon(indicator, "input-gaming");
 }
 
-void signal_handler(int signum) {
-    quit_driver(nullptr, nullptr);
-}
+static void shutdown_driver(const char* reason) {
+    if (!daemon_keep_running.exchange(false)) return;
+    syslog(LOG_INFO, "Shutting down G13 driver (%s)", reason);
 
-static void quit_driver(GtkMenuItem *item, gpointer user_data) {
-    if (!daemon_keep_running) return;
-
-    syslog(LOG_INFO, "Shutting down driver...");
-    daemon_keep_running = 0;
-    
     // Join the device management thread
     if (device_thread.joinable()) {
         device_thread.join();
@@ -157,7 +158,6 @@ static void quit_driver(GtkMenuItem *item, gpointer user_data) {
     syslog(LOG_INFO, "Device management thread finished.");
 
     // Join all active G13 handler threads
-    std::lock_guard<std::mutex> lock(g13_map_mutex);
     for (auto& [key, th] : g13_instances) {
         if (th.joinable()) {
             th.join();
@@ -178,30 +178,41 @@ static void quit_driver(GtkMenuItem *item, gpointer user_data) {
     gtk_main_quit();
 }
 
+static void quit_driver(GtkMenuItem*, gpointer) {
+    shutdown_driver("tray menu");
+}
+
+static gboolean quit_on_signal(gpointer signal) {
+    shutdown_driver(GPOINTER_TO_INT(signal) == SIGTERM ? "SIGTERM" : "SIGINT");
+    return G_SOURCE_REMOVE;
+}
+
 extern "C" int main(int argc, char *argv[]) {
-    // 0. Initialize Syslog
     openlog("linux-g13-driver", LOG_PID | LOG_CONS, LOG_USER);
+    std::set_terminate(log_terminate);
 
-    // 1. Initialize GTK
-    gtk_init(&argc, &argv);
-
-    // 2. Determine paths (Not strictly needed for GUI anymore, but kept for logging/future use if needed)
-    // removed the complex JAR path logic since we use the wrapper script now.
+    const char* release = getenv("G13_RELEASE");
+    syslog(LOG_INFO, "Starting G13 driver (release %s)", release ? release : "local build");
+    if (!gtk_init_check(&argc, &argv)) {
+        syslog(LOG_ERR, "Could not initialize GTK for the G13 tray icon. Check the desktop session display.");
+        return 1;
+    }
 
     // 3. Initialize driver components
     if (!UInput::create_uinput()) {
         syslog(LOG_ERR, "Failed to initialize uinput. Exiting.");
         return 1;
     }
-    if (libusb_init(&ctx) < 0) {
-        syslog(LOG_ERR, "Failed to initialize libusb. Exiting.");
+    const int usb_result = libusb_init(&ctx);
+    if (usb_result < 0) {
+        syslog(LOG_ERR, "Failed to initialize libusb: %s", libusb_error_name(usb_result));
         UInput::close_uinput();
         return 1;
     }
 
-    // 4. Register signal handlers
-    signal(SIGINT, signal_handler);
-    signal(SIGTERM, signal_handler);
+    // Process signals on the GTK loop so shutdown may safely join worker threads.
+    g_unix_signal_add(SIGINT, quit_on_signal, GINT_TO_POINTER(SIGINT));
+    g_unix_signal_add(SIGTERM, quit_on_signal, GINT_TO_POINTER(SIGTERM));
 
     // 5. Create UI and start background threads
     create_tray_icon();
