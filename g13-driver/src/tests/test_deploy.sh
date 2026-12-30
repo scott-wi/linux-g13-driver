@@ -39,7 +39,7 @@ test_update_rollback() {
     run_deploy install
     run_deploy install
     [[ ! -e $root/previous ]]
-    assert_contains "$stage$XDG_DATA_HOME/applications/linux-g13-driver.desktop" 'Exec="'"$XDG_DATA_HOME"'/linux-g13-driver/current/bin/g13-gui"'
+    assert_contains "$stage$XDG_DATA_HOME/applications/linux-g13-driver.desktop" 'Exec="'"$XDG_DATA_HOME"'/linux-g13-driver/current/bin/g13-gui" --desktop'
     first=$release
     make_release g13-test-two
     run_deploy install
@@ -94,7 +94,7 @@ test_system_layout() {
     assert_eq "$(readlink "$stage/usr/local/bin/g13-gui")" /usr/local/lib/linux-g13-driver/current/bin/g13-gui
     [[ -f $stage/etc/udev/rules.d/99-g13.rules ]]
     desktop=$stage/usr/local/share/applications/linux-g13-driver.desktop
-    assert_contains "$desktop" 'Exec="/usr/local/lib/linux-g13-driver/current/bin/g13-gui"'
+    assert_contains "$desktop" 'Exec="/usr/local/lib/linux-g13-driver/current/bin/g13-gui" --desktop'
     assert_contains "$desktop" 'Type=Application'
     assert_contains "$desktop" 'Icon=input-gaming'
     assert_contains "$desktop" 'Terminal=false'
@@ -161,7 +161,7 @@ test_desktop_migration_and_quoting() {
     root=$stage$XDG_DATA_HOME/linux-g13-driver
     run_deploy install
     desktop=$stage$XDG_DATA_HOME/applications/linux-g13-driver.desktop
-    assert_contains "$desktop" 'quote\\" dollar\\$ tick\\` slash\\\\ percent%% data/linux-g13-driver/current/bin/g13-gui"'
+    assert_contains "$desktop" 'quote\\" dollar\\$ tick\\` slash\\\\ percent%% data/linux-g13-driver/current/bin/g13-gui" --desktop'
     assert_not_contains "$desktop" "$stage"
     export XDG_DATA_HOME="$HOME/invalid=data"
     expect_failure install
@@ -222,7 +222,66 @@ test_runtime_preflight() {
     [[ -f $XDG_DATA_HOME/linux-g13-driver/current/release.meta && ! -e $base/runtime-command ]]
 }
 
-tests=(test_update_rollback test_atomic_link_gnu_alternative test_corruption_and_metadata test_system_layout test_input_debug_flag
+test_reinstall_scope() {
+    # Run the real helper against the staged installer. Keep its fixed /usr
+    # migration paths and all service actions inside the fixture.
+    repo=$base/checkout
+    mkdir -p "$repo/g13-driver/src/scripts" "$repo/dist"
+    cp "$source_dir/scripts/release-common.sh" "$repo/g13-driver/src/scripts/"
+    ln -s "$release" "$repo/dist/latest"
+    sed -e "s|^system_root=''|system_root=$stage|" -e 's/((EUID != 0))/true/' \
+        -e 's|install --scope|install --destdir "$stage" --scope|' \
+        "$source_dir/../../reinstall.sh" > "$repo/reinstall.sh"
+    export log=$base/actions stage
+    for utility in make sleep udevadm; do
+        printf '#!/bin/sh\necho "%s $*" >> "$log"\n' "$utility" > "$base/tools/$utility"
+    done
+    cat > "$base/tools/systemctl" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$log"
+case "$*" in
+    *FragmentPath*) echo "$unit" ;;
+    *LoadState*) echo loaded ;;
+    *MainPID*) echo 123 ;;
+esac
+EOF
+    cat > "$base/tools/sudo" <<'EOF'
+#!/bin/sh
+echo "sudo $*" >> "$log"
+if [ "$1" != -v ]; then "$@"; fi
+EOF
+    chmod 755 "$base/tools/"{make,sleep,udevadm,systemctl,sudo}
+    export unit=$stage/etc/systemd/user/g13.service
+    run_deploy install --scope system
+    bash "$repo/reinstall.sh" > "$base/output"
+    assert_contains "$log" '--scope system'
+    assert_contains "$log" 'udevadm control'
+    assert_contains "$log" '--user restart g13.service'
+
+    # The user service shadows the system installation. Use a real user layout
+    # under the temporary HOME and require no privileged tools.
+    export unit=$XDG_CONFIG_HOME/systemd/user/g13.service
+    run_deploy install
+    mkdir -p "$(dirname "$unit")"
+    cp "$stage$unit" "$unit"
+    make_release g13-test-two
+    ln -sfn "$release" "$repo/dist/latest"
+    rm "$base/tools/sudo" "$base/tools/udevadm"
+    > "$log"
+    bash "$repo/reinstall.sh" > "$base/output"
+    assert_contains "$base/output" 'Installation scope: user'
+    assert_eq "$(readlink "$root/current")" releases/g13-test-two
+    assert_eq "$(readlink "$stage/usr/local/lib/linux-g13-driver/current")" releases/g13-test-one
+    assert_contains "$log" '--user restart g13.service'
+    assert_not_contains "$log" 'disable --now'
+    assert_contains "$base/output" "$HOME/.local/bin/g13-gui"
+
+    printf 'custom override\n' > "$unit"
+    if bash "$repo/reinstall.sh" > "$base/output" 2>&1; then die 'Unmanaged user unit was overwritten'; fi
+    assert_contains "$base/output" 'Unmanaged user service'
+}
+
+tests=(test_reinstall_scope test_update_rollback test_atomic_link_gnu_alternative test_corruption_and_metadata test_system_layout test_input_debug_flag
     test_user_layout_and_launchers test_legacy_migration test_desktop_migration_and_quoting test_platform_and_inventory
     test_history_symlinks_and_permissions test_hardware_and_staging_guards test_runtime_preflight)
 if (($# == 0)); then

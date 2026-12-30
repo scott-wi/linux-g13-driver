@@ -42,6 +42,7 @@ public:
      * Creates it if it is missing.
      */
     static void ensureConfigDirExists();
+    static bool shouldRestoreGui();
 
 private:
     /**

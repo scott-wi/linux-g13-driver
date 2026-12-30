@@ -96,7 +96,8 @@ in issues [#3](https://github.com/scott-wi/linux-g13-driver/issues/3),
 [#5](https://github.com/scott-wi/linux-g13-driver/issues/5).
 Both installation scopes add **G13 Configuration** to the KDE Plasma and GNOME
 application menus, using a standard Desktop Entry in the Settings category and
-the desktop theme's gaming-device icon. The entry opens the installed GUI through
+the desktop theme's gaming-device icon. Opening it starts the G13 user service if needed.
+The entry opens the installed GUI through
 `current`, so it follows upgrades and rollback without relying on the desktop's
 PATH. User installs honor `XDG_DATA_HOME` (default `~/.local/share`). Staged
 installs place the entry under DESTDIR without refreshing the live desktop.
