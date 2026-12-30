@@ -3,6 +3,7 @@
 #include "G13Action.h"
 #include "Output.h"
 #include <linux/input.h>
+#include <algorithm>
 #include <vector>
 #include <utility>
 
@@ -19,6 +20,9 @@ class ChordAction : public G13Action {
     }
 public:
     explicit ChordAction(std::vector<int> keys) : codes(std::move(keys)) {}
+    bool uses_joystick() const override {
+        return std::any_of(codes.begin(), codes.end(), UInput::joystick_button);
+    }
     ~ChordAction() override { set(0); }
 };
 #endif

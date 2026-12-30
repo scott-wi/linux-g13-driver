@@ -22,6 +22,24 @@ extern "C" int libusb_control_transfer(libusb_device_handle*, uint8_t, uint8_t, 
 
 std::mutex eventsMutex;
 std::vector<std::tuple<int,int,int>> events;
+static int joystick_users = 0;
+static int joystick_opens = 0;
+static bool fail_joystick = false;
+bool UInput::acquire_joystick() {
+    if (fail_joystick) return false;
+    ++joystick_users;
+    ++joystick_opens;
+    return true;
+}
+void UInput::release_joystick() {
+    // A synchronized neutral frame has to reach the old device before teardown.
+    std::lock_guard<std::mutex> lock(eventsMutex);
+    assert(joystick_users > 0 && events.size() >= 3);
+    assert((events[events.size() - 3] == std::tuple<int,int,int>{EV_ABS, ABS_X, 128}));
+    assert((events[events.size() - 2] == std::tuple<int,int,int>{EV_ABS, ABS_Y, 128}));
+    assert((events.back() == std::tuple<int,int,int>{EV_SYN, SYN_REPORT, 0}));
+    --joystick_users;
+}
 void UInput::send_event(int type, int code, int value) {
     std::lock_guard<std::mutex> lock(eventsMutex);
     events.emplace_back(type, code, value);
@@ -52,6 +70,11 @@ int main(int argc, char** argv) {
     setenv("G13_PROC_ROOT", proc.c_str(), 1);
     std::filesystem::create_directories(root);
     std::filesystem::create_directories(proc);
+    assert(!ConfigPath::shouldRestoreGui());
+    std::ofstream(root + "/window.properties") << "# window state\nx=-1500\nopen=true\n";
+    assert(ConfigPath::shouldRestoreGui());
+    std::ofstream(root + "/window.properties") << "open=false\n";
+    assert(!ConfigPath::shouldRestoreGui());
     assert(ConfigPath::getActiveProfileDir() == root);
     std::string id = "12345678-1234-1234-1234-123456789abc";
     std::string dir = root + "/profiles/" + id;
@@ -326,6 +349,20 @@ int main(int argc, char** argv) {
             return std::count(events.begin(), events.end(), std::tuple<int,int,int>{type, code, value});
         };
         { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); }
+        {
+            MacroAction mixed("kd.42,kd.272,ku.272,d.50,kd.272,ku.272,wv.1,wv.-1,wh.-1,wh.1,ku.42,"
+                              "kd.30,d.100,ku.30,kd.164,ku.164,kd.194,ku.194,kd.29,kd.17,ku.17,ku.29");
+            mixed.set(1); mixed.set(0);
+            for (int i = 0; i < 500 && count_event(EV_KEY, 29, 0) == 0; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            for (int value : {0, 1}) {
+                for (int code : {42, 30, 164, 194, 29, 17}) assert(count_event(EV_KEY, code, value) == 1);
+                assert(count_event(EV_KEY, 272, value) == 2);
+            }
+            for (int value : {-1, 1}) for (int axis : {REL_WHEEL, REL_HWHEEL})
+                assert(count_event(EV_REL, axis, value) == 1);
+        }
+        { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); }
         auto click_started = std::chrono::steady_clock::now();
         {
             MacroAction double_click("kd.272,ku.272,d.50,kd.272,ku.272");
@@ -465,6 +502,8 @@ int main(int argc, char** argv) {
         {
             G13 device(nullptr); device.loadBindings();
             assert(device.stick_mode == STICK_ABSOLUTE && contains_center_frame());
+            assert(joystick_users == 1);
+            int opens = joystick_opens;
             clear_events();
             device.parse_joystick(deflected);
             assert(contains_axis(ABS_X, 0) && contains_axis(ABS_Y, 255)); // raw full-range output
@@ -473,6 +512,7 @@ int main(int argc, char** argv) {
             clear_events();
             device.loadBindings(); // same-profile, same-mode edits reset old axes and held buttons
             assert(contains_center_frame() && contains(289, 0) && contains(272, 0));
+            assert(joystick_users == 1 && joystick_opens == opens);
             assert(device.stick_mode == STICK_ABSOLUTE);
             clear_events();
             device.parse_joystick(deflected);
@@ -482,6 +522,7 @@ int main(int argc, char** argv) {
             clear_events();
             device.handle_key_state(0, 1); device.handle_key_state(0, 0); // G-key bank switch to mapped keys
             assert(device.bindings == 1 && device.stick_mode == STICK_KEYS);
+            assert(joystick_users == 0);
             assert(contains_center_frame() && contains(272, 0));
             clear_events();
             device.parse_joystick(deflected);
@@ -493,11 +534,14 @@ int main(int argc, char** argv) {
             clear_events(); device.last_profile_scan = 0; device.check_for_config_update();
             assert(device.profile_directory == dir && device.bindings == 1 && device.stick_mode == STICK_ABSOLUTE);
             assert(contains(31, 0) && contains(273, 0) && contains_center_frame()); // mapped -> analog
+            ++opens;
+            assert(joystick_users == 1 && joystick_opens == opens);
             device.parse_joystick(deflected);
             std::ofstream(root + "/bindings-1.properties") << "format=2\nstick=absolute\nG35=p,k.289\n";
             std::ofstream(root + "/persistent-profile") << "default\n";
             clear_events(); device.last_profile_scan = 0; device.check_for_config_update();
             assert(device.profile_directory == root && device.stick_mode == STICK_ABSOLUTE && contains_center_frame());
+            assert(joystick_users == 1 && joystick_opens == opens);
             clear_events(); device.parse_joystick(centered);
             assert(contains_axis(ABS_X, 128) && contains_axis(ABS_Y, 128));
             assert(!device.hardware_pressed[36] && !device.hardware_pressed[37]
@@ -511,19 +555,62 @@ int main(int argc, char** argv) {
             clear_events();
         } // disconnect/shutdown destruction centers axes, releases buttons and cancels macros
         assert(contains_center_frame() && contains(289, 0) && contains(20, 0));
+        assert(joystick_users == 0);
+    }
+    {
+        // Only effective assignments in the selected bank count. Even an unused
+        // joystick command or a joystick on another bank must leave games alone.
+        std::ofstream(root + "/commands/stick.properties") << "action=joystick\n";
+        std::ofstream(root + "/commands/pad.properties") << "action=s\nsequence=kd.304,d.10,ku.304\n";
+        std::ofstream(root + "/bindings-1.properties") << "stick=absolute\n";
+        const std::string layout = root + "/bindings-0.properties";
+        auto load = [&](G13& device, const std::string& assignments) {
+            std::ofstream(layout) << "format=3\n" << assignments;
+            device.loadBindings();
+        };
+        G13 device(nullptr);
+        int opens = joystick_opens;
+        load(device, "stick=keys\nG36=p,k.17\nG35=p,k.272\nG37=q,stick\n");
+        assert(device.stick_mode == STICK_KEYS && joystick_users == 0 && joystick_opens == opens);
+        load(device, "G36=q,stick\n"); // legacy direction command implies absolute mode
+        assert(device.stick_mode == STICK_ABSOLUTE && joystick_users == 1);
+        load(device, "stick=keys\nG35=q,stick\n"); // stick press remains independently assignable
+        assert(device.stick_mode == STICK_KEYS && joystick_users == 1 && joystick_opens == opens + 1);
+        { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); }
+        device.handle_key_state(35, 1);
+        load(device, "G0=c,42,304\n");
+        assert(contains(289, 0) && joystick_users == 1);
+        load(device, "G0=q,pad\n");
+        assert(joystick_users == 1 && joystick_opens == opens + 1);
+        load(device, "G0=p,k.17\nG1=c,29,30\nG2=p,k.272\n");
+        assert(joystick_users == 0);
+        std::ofstream(root + "/macro-7.properties") << "sequence=kd.289,ku.289\n";
+        load(device, "G0=m,7,0\n");
+        assert(joystick_users == 1);
+        load(device, "G0=q,missing\nG1=p,k.272\n");
+        assert(joystick_users == 0);
+        fail_joystick = true;
+        load(device, "stick=absolute\nG1=p,k.30\n");
+        assert(!device.bindings_loaded && joystick_users == 0);
+        device.handle_key_state(1, 1);
+        assert(contains(30, 1)); // joystick failure leaves keyboard output usable
+        fail_joystick = false;
+        load(device, "stick=absolute\n");
+        assert(device.bindings_loaded && joystick_users == 1);
     }
     {
         // An unwritable configuration path must never acknowledge loaded bindings.
+        G13 device(nullptr);
+        device.loadBindings();
+        assert(joystick_users == 1);
         std::string blocked = std::string(argv[1]) + "/blocked";
         std::ofstream(blocked) << "not a directory\n";
         setenv("XDG_CONFIG_HOME", blocked.c_str(), 1);
-        G13 device(nullptr);
-        device.stick_mode = STICK_ABSOLUTE;
         unsigned char deflected[G13_REPORT_SIZE] = {};
         device.parse_joystick(deflected);
         { std::lock_guard<std::mutex> lock(eventsMutex); events.clear(); }
         device.loadBindings();
-        assert(!device.bindings_loaded && contains_center_frame());
+        assert(!device.bindings_loaded && contains_center_frame() && joystick_users == 0);
         std::ifstream state(std::string(argv[1]) + "/g13-state.properties");
         std::string contents((std::istreambuf_iterator<char>(state)), std::istreambuf_iterator<char>());
         assert(contents.find("bindings-loaded=false") != std::string::npos);

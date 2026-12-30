@@ -87,8 +87,7 @@ G13::~G13() {
     // Release passthrough buttons and stop/join macros before losing the handler.
     for (auto& action : actions) if (action) action->set(0);
     actions.clear();
-    // uinput outlives this device handler on disconnect and orderly shutdown.
-    if (stick_mode == STICK_ABSOLUTE) center_joystick();
+    update_joystick(false);
     cleanup_fifo(); 
     if (!this->loaded) return;
     libusb_release_interface(this->handle, 0);
@@ -345,10 +344,6 @@ void G13::loadBindings() {
         if (action) action->set(0);
         action = std::make_unique<G13Action>();
     }
-    // A reload may follow a bank/profile/mode change, or fail to load bindings.
-    // Clear the preceding position immediately; the next USB report supplies the
-    // current raw position if the destination uses analog mode.
-    center_joystick();
     std::fill(std::begin(bank_targets), std::end(bank_targets), -1);
     stick_mode = STICK_KEYS;
 
@@ -425,6 +420,9 @@ G20=p,k.50
         bindings_loaded = !file.bad();
         file.close();
     }
+    // Resolve the entire active bank before changing the device, including legacy
+    // analog directions and buttons referenced indirectly through commands.
+    update_joystick(bindings_loaded && needs_joystick());
     publish_state();
 }
 
@@ -458,10 +456,30 @@ int G13::read() {
     return 0;
 }
 
-void G13::center_joystick() {
+bool G13::needs_joystick() const {
+    if (stick_mode == STICK_ABSOLUTE) return true;
+    for (int key = 0; key < G13_NUM_KEYS; ++key) {
+        if (bank_targets[key] < 0 && actions[key] && actions[key]->uses_joystick()) return true;
+    }
+    return false;
+}
+
+void G13::update_joystick(bool needed) {
+    if (needed && !joystick_acquired) {
+        joystick_acquired = UInput::acquire_joystick();
+        if (!joystick_acquired) bindings_loaded = false;
+    }
+    if (!joystick_acquired) return;
+
+    // Start neutral and clear old axes after held actions have released. Keep the
+    // same device across joystick-to-joystick reloads to avoid game hotplug churn.
     UInput::send_event(EV_ABS, ABS_X, G13_STICK_CENTER);
     UInput::send_event(EV_ABS, ABS_Y, G13_STICK_CENTER);
     UInput::send_event(EV_SYN, SYN_REPORT, 0);
+    if (!needed) {
+        UInput::release_joystick();
+        joystick_acquired = false;
+    }
 }
 
 void G13::parse_joystick(unsigned char *buf) {
@@ -474,8 +492,10 @@ void G13::parse_joystick(unsigned char *buf) {
         record_key_state(37, stick_x <= 96);
         record_key_state(38, stick_x >= 160);
         record_key_state(39, stick_y >= 160);
-        UInput::send_event(EV_ABS, ABS_X, stick_x);
-        UInput::send_event(EV_ABS, ABS_Y, stick_y);
+        if (joystick_acquired) {
+            UInput::send_event(EV_ABS, ABS_X, stick_x);
+            UInput::send_event(EV_ABS, ABS_Y, stick_y);
+        }
     } else if (stick_mode == STICK_KEYS) {
         int pressed[4];
         if (stick_y <= 96) { pressed[0] = 1; pressed[3] = 0; }

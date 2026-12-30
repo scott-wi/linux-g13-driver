@@ -33,6 +33,7 @@ public:
 
     /** @brief Gets the current keycode. */
 	int getKeyCode() const;
+    bool uses_joystick() const override;
 
     /** @brief Sets a new keycode. */
 	void setKeyCode(int code);

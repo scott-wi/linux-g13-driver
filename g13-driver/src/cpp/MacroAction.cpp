@@ -81,6 +81,12 @@ MacroAction::MacroAction(const std::string& sequence)
     }
 }
 
+bool MacroAction::uses_joystick() const {
+    return std::any_of(_events.begin(), _events.end(), [](const auto& event) {
+        return UInput::joystick_button(event->key());
+    });
+}
+
 MacroAction::~MacroAction() {
     // RAII: Ensure thread is stopped and joined before destruction
     _should_stop = true;
