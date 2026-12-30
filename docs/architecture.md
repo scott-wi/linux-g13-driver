@@ -8,6 +8,8 @@ The GUI already provides a clickable keypad image with polygon hit areas, hover 
 
 Dropdowns use a shared themed Swing UI that opens mouse-triggered popups only after the click completes. This covers the layout selectors, joystick mode, macro selectors/type, and dialog dropdowns; keyboard navigation and popup-list selection remain standard Swing behavior.
 
+You can also drag a command from the list directly onto a button in the preview. The drop assigns or replaces that one button in the current layout without moving or duplicating the command.
+
 ## Runtime flow and source map
 
 ```text
