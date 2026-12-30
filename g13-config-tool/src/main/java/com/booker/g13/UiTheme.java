@@ -92,10 +92,14 @@ public final class UiTheme {
                 "RadioButton.foreground", "ComboBox.foreground", "List.foreground", "Table.foreground",
                 "TextField.foreground", "FormattedTextField.foreground", "TextArea.foreground", "EditorPane.foreground",
                 "TitledBorder.titleColor", "ToolTip.foreground", "Menu.foreground", "MenuItem.foreground", "controlText");
+        putColor(text, "TextField.caretForeground", "FormattedTextField.caretForeground",
+                "TextArea.caretForeground", "PasswordField.caretForeground", "EditorPane.caretForeground");
+        UIManager.put("Caret.width", value ? 2 : null);
         putColor(muted, "Label.disabledForeground", "Button.disabledText", "CheckBox.disabledText",
                 "RadioButton.disabledText", "ComboBox.disabledForeground", "TextField.inactiveForeground");
         putColor(border, "Separator.foreground", "Separator.background", "Button.shadow", "controlShadow",
                 "TextField.shadow", "ComboBox.buttonShadow");
+        putColor(outline(), "List.dropLineColor");
         putColor(selection, "List.selectionBackground", "Table.selectionBackground", "ComboBox.selectionBackground", "ToggleButton.select");
         putColor(selectionText, "List.selectionForeground", "Table.selectionForeground", "ComboBox.selectionForeground");
         Color gradientTop = color(value ? 0x313B4B : 0xFFFFFF);

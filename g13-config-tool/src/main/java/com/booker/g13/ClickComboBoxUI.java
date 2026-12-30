@@ -1,6 +1,11 @@
 package com.booker.g13;
 
 import java.awt.Component;
+import java.awt.Insets;
+import java.awt.Dimension;
+import java.awt.Graphics;
+import java.awt.Rectangle;
+import javax.swing.UIManager;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseListener;
@@ -16,6 +21,22 @@ import javax.swing.plaf.metal.MetalComboBoxUI;
 public final class ClickComboBoxUI extends MetalComboBoxUI {
     public static ComponentUI createUI(JComponent component) {
         return new ClickComboBoxUI();
+    }
+
+    @Override public Dimension getMinimumSize(JComponent component) {
+        Dimension size = super.getMinimumSize(component);
+        if (component.getBorder() instanceof EditorStyle.FieldBorder) {
+            // Metal assumes a square arrow and omits the renderer's horizontal padding.
+            Insets padding = UIManager.getInsets("ComboBox.padding");
+            size = new Dimension(size.width + (padding == null ? 0 : padding.left + padding.right) + 4, size.height);
+        }
+        return size;
+    }
+
+    @Override public void paintCurrentValueBackground(Graphics graphics, Rectangle bounds, boolean focus) {
+        // The editor field paints its own outline, including keyboard focus.
+        if (!(comboBox.getBorder() instanceof EditorStyle.FieldBorder))
+            super.paintCurrentValueBackground(graphics, bounds, focus);
     }
 
     @Override protected ComboPopup createPopup() {

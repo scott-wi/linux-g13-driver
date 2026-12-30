@@ -23,6 +23,7 @@ public class JavaToLinuxKeymapping {
         public KeyMapping(String name, int linuxCode, int javaCode) {
             this(name, linuxCode, javaCode, KeyEvent.KEY_LOCATION_UNKNOWN);
         }
+        boolean isMouseButton() { return linuxCode >= 272 && linuxCode <= 279; }
         @Override public String toString() { return name; }
     }
 
