@@ -355,8 +355,8 @@ public final class ProfileSidebar extends JPanel {
                     BorderFactory.createEmptyBorder(8, 4, 8, 4)));
             // Keep both lines within the row even when the active badge takes space.
             int textWidth = Math.max(0, owner.getWidth() - 20 - 48 - 10 - 8 - trailing.getPreferredSize().width);
-            String name = ImageMap.elide(profile.name(), content.getFontMetrics(content.getFont().deriveFont(Font.BOLD)), textWidth);
-            String fittedState = ImageMap.elide(state, content.getFontMetrics(content.getFont()), textWidth);
+            String name = elide(profile.name(), content.getFontMetrics(content.getFont().deriveFont(Font.BOLD)), textWidth);
+            String fittedState = elide(state, content.getFontMetrics(content.getFont()), textWidth);
             String detail = selected ? html(fittedState) : "<span style='color:" + UiTheme.mutedHex() + "'>" + html(fittedState) + "</span>";
             content.setText("<html><b>" + html(name) + "</b><br>" + detail + "</html>");
             setToolTipText(profile.name() + (active ? " · In use" : "") + " · " + state);
@@ -409,4 +409,15 @@ public final class ProfileSidebar extends JPanel {
             return new ImageIcon(image);
         }
     }
+
+    private static String elide(String text, FontMetrics metrics, int width) {
+        if (metrics.stringWidth(text) <= width) return text;
+        String ellipsis = "…";
+        if (metrics.stringWidth(ellipsis) > width) return "";
+        int end = text.length();
+        while (end > 0 && metrics.stringWidth(text.substring(0, end) + ellipsis) > width)
+            end = text.offsetByCodePoints(end, -1);
+        return text.substring(0, end) + ellipsis;
+    }
+
 }
