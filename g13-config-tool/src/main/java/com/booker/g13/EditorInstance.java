@@ -19,7 +19,7 @@ import javax.swing.SwingUtilities;
 final class EditorInstance {
     private JFrame frame;
 
-    void run(boolean restore, Supplier<JFrame> open, Runnable afterLaunch)
+    void run(boolean background, Supplier<JFrame> open, Runnable afterLaunch)
             throws InterruptedException, InvocationTargetException {
         Path directory = Configs.getRootDir();
         Path file = directory.resolve("editor.lock");
@@ -31,7 +31,7 @@ final class EditorInstance {
                 directory.register(watcher, StandardWatchEventKinds.ENTRY_MODIFY);
                 try (FileLock lock = channel.tryLock()) {
                     if (lock == null) {
-                        if (!restore) Files.setLastModifiedTime(file, FileTime.fromMillis(System.currentTimeMillis()));
+                        if (!background) Files.setLastModifiedTime(file, FileTime.fromMillis(System.currentTimeMillis()));
                         afterLaunch.run();
                         return;
                     }
@@ -42,7 +42,7 @@ final class EditorInstance {
             }
         } catch (IOException error) {
             System.err.println("Cannot coordinate editor windows: " + error.getMessage());
-            if (frame == null) {
+            if (frame == null && !background) {
                 SwingUtilities.invokeAndWait(() -> frame = open.get());
                 afterLaunch.run();
             }

@@ -4,6 +4,7 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.event.HierarchyEvent;
 import java.io.IOException;
 import java.util.Properties;
 
@@ -175,6 +176,15 @@ public class G13 extends JPanel {
         profilesSplit.setName("Profiles divider");
         add(profilesSplit, BorderLayout.CENTER);
 
+        addHierarchyListener(event -> {
+            if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) == 0) return;
+            if (isShowing()) {
+                refreshDriverState();
+                stateTimer.start();
+            } else {
+                stateTimer.stop();
+            }
+        });
 		profileSidebar.refresh(editingProfile);
 	}
 
@@ -263,17 +273,6 @@ public class G13 extends JPanel {
         revalidate();
         repaint();
     }
-
-	@Override public void addNotify() {
-		super.addNotify();
-		refreshDriverState();
-		stateTimer.start();
-	}
-
-	@Override public void removeNotify() {
-		stateTimer.stop();
-		super.removeNotify();
-	}
 
 	private void refreshDriverState() {
 		var state = DriverState.read();
@@ -476,30 +475,32 @@ public class G13 extends JPanel {
 
 	/**
 	 * The main entry point for the application.
-	 * @param args The desktop menu passes --desktop. The driver passes --restore on startup.
+	 * @param args The desktop menu passes --desktop. The driver passes --restore or --standby on startup.
 	 */
 	public static void main(String[] args) throws InterruptedException, java.lang.reflect.InvocationTargetException {
         WindowState window = new WindowState(Configs.getRootDir().resolve("window.properties"));
         boolean restore = args.length == 1 && "--restore".equals(args[0]);
-        if (restore && !window.shouldRestore()) return;
+        boolean standby = args.length == 1 && "--standby".equals(args[0]);
+        boolean tray = restore || standby || (args.length == 1 && "--show".equals(args[0]));
+        boolean visible = !standby && (!restore || window.shouldRestore());
         boolean desktop = args.length == 1 && "--desktop".equals(args[0]);
         // Show the editor before starting the driver so its startup restore sees the open window.
-        new EditorInstance().run(restore, () -> openEditor(window), () -> {
+        new EditorInstance().run(restore || standby, () -> openEditor(window, tray, visible), () -> {
             if (desktop) startDriver();
         });
     }
 
-    private static JFrame openEditor(WindowState window) {
+    private static JFrame openEditor(WindowState window, boolean tray, boolean visible) {
         UiTheme.initialize();
         JFrame frame = new JFrame("G13 Configuration Tool, Version " + VERSION);
         frame.setIconImage(ImageMap.G13_KEYPAD.getImage());
-        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        frame.setDefaultCloseOperation(tray ? JFrame.HIDE_ON_CLOSE : JFrame.EXIT_ON_CLOSE);
         final G13 g13 = new G13();
         frame.getContentPane().add(g13, BorderLayout.CENTER);
         frame.pack(); // Size the frame to fit its contents.
         frame.setMinimumSize(new Dimension(Math.max(1100, g13.getMinimumSize().width
                 + frame.getInsets().left + frame.getInsets().right), 720));
-        window.show(frame);
+        window.prepare(frame, visible);
         return frame;
     }
 

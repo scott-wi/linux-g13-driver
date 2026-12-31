@@ -44,6 +44,7 @@ public:
      */
     static void ensureConfigDirExists();
     static bool shouldRestoreGui();
+    static bool activateGui();
 
 private:
     /**

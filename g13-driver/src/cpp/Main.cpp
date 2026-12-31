@@ -3,6 +3,7 @@
 #include <fstream>
 #include <vector>
 #include <map>
+#include <set>
 #include <string>
 #include <csignal>
 #include <cstdlib>
@@ -88,16 +89,29 @@ void device_management_thread_loop() {
 }
 
 // --- Tray Icon and Main Application Logic ---
-static void launch_gui(bool restore) {
+static std::set<GPid> tray_editors;
+
+static void launch_gui(bool background) {
     char command[] = "g13-gui";
-    char restore_arg[] = "--restore";
-    char *args[] = {command, restore ? restore_arg : nullptr, nullptr};
+    char restore[] = "--restore";
+    char standby[] = "--standby";
+    char show[] = "--show";
+    char *mode = background ? (ConfigPath::shouldRestoreGui() ? restore : standby) : show;
+    char *args[] = {command, mode, nullptr};
     GError *error = nullptr;
-    if (!g_spawn_async(nullptr, args, nullptr, G_SPAWN_SEARCH_PATH,
-                       nullptr, nullptr, nullptr, &error)) {
+    GPid pid;
+    auto flags = static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD);
+    if (!g_spawn_async(nullptr, args, nullptr, flags, nullptr, nullptr, &pid, &error)) {
         syslog(LOG_ERR, "Cannot launch g13-gui: %s", error->message);
         g_error_free(error);
+        return;
     }
+    // A click during startup can race the first JVM. The editor lock picks the owner.
+    tray_editors.insert(pid);
+    g_child_watch_add(pid, [](GPid child, gint, gpointer) {
+        tray_editors.erase(child);
+        g_spawn_close_pid(child);
+    }, nullptr);
 }
 
 static void show_gui(GtkMenuItem *, gpointer) {
@@ -108,7 +122,7 @@ static void show_gui(GtkMenuItem *, gpointer) {
     gint64 now = g_get_monotonic_time();
     if (last_launch && now - last_launch < interval * G_TIME_SPAN_MILLISECOND) return;
     last_launch = now;
-    launch_gui(false);
+    if (!ConfigPath::activateGui()) launch_gui(false);
 }
 
 // AppIndicator exports the menu and SecondaryActivate, but omits the primary
@@ -195,6 +209,7 @@ static void quit_driver(GtkMenuItem *item, gpointer user_data) {
 
     syslog(LOG_INFO, "Shutting down driver...");
     daemon_keep_running = 0;
+    for (GPid pid : tray_editors) kill(pid, SIGTERM);
     
     // Join the device management thread
     if (device_thread.joinable()) {
@@ -264,7 +279,7 @@ extern "C" int main(int argc, char *argv[]) {
     }
 
     // 6. Start the GTK main loop
-    if (ConfigPath::shouldRestoreGui()) launch_gui(true);
+    launch_gui(true);
     gtk_main();
 
     return 0;
