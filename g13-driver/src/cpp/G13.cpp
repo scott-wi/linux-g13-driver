@@ -460,7 +460,7 @@ G20=p,k.50
     }
     // Resolve the entire active bank before changing the device, including legacy
     // analog directions and buttons referenced indirectly through commands.
-    next_color_change = {};
+    cycle_start.reset();
     display_color(layout_color);
     update_joystick(bindings_loaded && needs_joystick());
     if (loaded && lcd_names.empty() && !fifo_text) draw_idle_lcd();
@@ -490,19 +490,20 @@ void G13::update_display(std::chrono::steady_clock::time_point now) {
 
 void G13::update_backlight(std::chrono::steady_clock::time_point now) {
     if (color_cycle.empty()) {
-        next_color_change = {};
-        if (displayed_color == layout_color) return;
-        display_color(layout_color);
-    } else {
-        color_cycle.push_back(layout_color);
-        auto current = std::find(color_cycle.begin(), color_cycle.end(), displayed_color);
-        if (current != color_cycle.end()) {
-            if (now < next_color_change) return;
-            ++current;
-        }
-        display_color(current == color_cycle.end() ? color_cycle.front() : *current);
-        next_color_change = now + std::chrono::milliseconds(500);
+        cycle_start.reset();
+        if (displayed_color != layout_color) display_color(layout_color);
+        return;
     }
+
+    // Keep each rotation on the same beat even when a USB read returns late.
+    constexpr std::chrono::steady_clock::duration beat = std::chrono::milliseconds(500);
+    if (!cycle_start) cycle_start = now;
+    color_cycle.push_back(layout_color);
+    const auto phase = (now - *cycle_start) % beat;
+    const auto slots = static_cast<int>(color_cycle.size());
+    const auto slot = phase * slots / beat;
+    next_color_change = now - phase + beat * (slot + 1) / slots;
+    if (displayed_color != color_cycle[slot]) display_color(color_cycle[slot]);
 }
 
 void G13::display_color(ScreenColor color) {
@@ -516,7 +517,13 @@ int G13::read() {
     // (Existing read implementation)
     unsigned char buffer[G13_REPORT_SIZE];
     int size;
-    int error = libusb_interrupt_transfer(handle, LIBUSB_ENDPOINT_IN | G13_KEY_ENDPOINT, buffer, G13_REPORT_SIZE, &size, 100);
+    using namespace std::chrono_literals;
+    auto timeout = 100ms;
+    if (cycle_start) {
+        auto remaining = next_color_change - std::chrono::steady_clock::now();
+        timeout = std::clamp(std::chrono::ceil<std::chrono::milliseconds>(remaining), 1ms, timeout);
+    }
+    int error = libusb_interrupt_transfer(handle, LIBUSB_ENDPOINT_IN | G13_KEY_ENDPOINT, buffer, G13_REPORT_SIZE, &size, timeout.count());
 
     if (error == LIBUSB_ERROR_NO_DEVICE) {
         syslog(LOG_ERR, "G13 device disconnected.");

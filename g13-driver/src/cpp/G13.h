@@ -38,6 +38,7 @@ private:
     ScreenColor layout_color = {128, 128, 128};
     ScreenColor displayed_color = layout_color;
     std::vector<ScreenColor> color_cycle;
+    std::optional<std::chrono::steady_clock::time_point> cycle_start;
     std::chrono::steady_clock::time_point next_color_change;
     void update_display(std::chrono::steady_clock::time_point now);
     void update_backlight(std::chrono::steady_clock::time_point now);
