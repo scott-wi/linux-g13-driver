@@ -144,7 +144,9 @@ The GUI can also edit configuration while the driver is stopped.
 
 ![Configuration tool with a sample profile and reusable commands](docs/ConfigTool.png)
 
-Profiles: Select a row to edit that profile. **New…** and **Import…** are below the list; the row's three-dot menu offers **Set Default**, **Set Persistent**, and deletion. **Persistent profile** is also available in profile details. Save name and executable changes with **Save details**. Running-process matching is not foreground-window detection; selecting a row alone does not activate that profile on the device.
+Select a profile to edit its layouts. Double-click the row or choose **Profile details…** to edit its name, application executable, persistence, and icon. **New…** and **Import…** are below the list. The row menu also offers **Set Default**, **Set Persistent**, copying and deletion. Selecting a row alone does not activate that profile on the device.
+
+In **Profile details**, choose **Find installed icons** to preview icons from the game folder, applications menu and Steam launchers. **Search online** searches Wikimedia Commons for the text in the search box. **Find missing icons on update (all profiles)** checks local sources on startup and save by default for profiles with an executable and no icon. [Profile and icon setup](docs/profile-import.md#profile-icons)
 
 Button layouts: Use **Editing layout** to edit M1–M3. Any control can switch layouts, including the physical M buttons, which can also be remapped as ordinary inputs. Physical layout changes update the preview even while another application has focus. Held controls briefly highlight yellow. **Device** reports the driver's last published layout and whether it belongs to the editing profile; it is not a service-health or activation acknowledgement.
 

@@ -6,7 +6,7 @@ Build and deploy both the driver and GUI from this version. Format 3 is a breaki
 2. Select one Logitech Gaming Software `.xml` export.
 3. Review the assignment count and warnings. Cancel makes no configuration changes.
 4. Import saves a separate named profile and opens it for editing. Duplicate names receive a suffix; previous profiles are preserved.
-5. Optionally edit its name and choose an icon. To enable automatic selection, start the program, click **Choose running application…**, search by name or path, and select **Use executable**. Windows `.exe` programs running under Wine/Proton appear first; **Refresh** updates the list. You can also enter a Linux executable name or paste a Windows/Unix executable path, including a double-quoted path with spaces. Paths are reduced to their executable basename.
+5. Open **Profile details…** below the profile list to edit the name, executable and icon. To enable automatic selection, start the program, click **Choose running application…**, search by name or path, and select **Use executable**. Windows `.exe` programs running under Wine/Proton appear first; **Refresh** updates the list. You can also enter a Linux executable name or paste a Windows/Unix executable path, including a double-quoted path with spaces. The driver matches the executable basename. The editor keeps an absolute Linux path for icon lookup.
 6. **Automatic profile selection** above the list enables running-application matching. Turn it off to use the default profile without matching running processes. This setting is global and survives GUI/driver restarts.
 7. Open a profile's three-dot menu and choose **Set Default** for the fallback when no configured application is running. Enable or disable **Persistent profile** in the selected profile's details, or toggle **Set Persistent** in its three-dot menu, to keep that profile selected regardless of running applications. The menu can also delete named profiles; the existing-bindings profile is protected.
 
@@ -19,6 +19,14 @@ The Device status names the driver-reported active profile. A persistent request
 The driver-confirmed active profile has an **IN USE** badge, accent stripe, and tinted row in the profile list in both themes. The editing selection is labeled **Editing** independently, so editing another profile does not hide which profile is in use. Failed loading or stale/unavailable driver feedback clears the active highlight. This applies equally to Persistent, automatic matching, and Default fallback.
 
 Selecting a profile in the left list changes which profile is being edited; it does not change the driver's selection rule. Stop macro recording before changing the editing profile. The driver re-evaluates rules once per second and retains the current M1–M3 layout when the active profile changes. Use **Save details** after editing the name or executable.
+
+## Profile icons
+
+Double-click any profile or choose **Profile details…** from its menu. The preview shows the current icon. **Choose icon…** loads an image file. **Clear icon** removes it and restores the initial in the profile list. You can search with an existing icon or after clearing it. Select a result to preview it. **Save details** commits the changes, and **Cancel** discards the draft.
+
+- **Find installed icons** checks the application executable, nearby game executables and icon images, Linux application launchers, Steam library manifests, Steam shortcuts and installed icon files. Browse to the executable or paste its full Linux path for the best results. For a saved basename, the editor also checks running processes for a path. When only a Windows drive path is available, use **Browse…** to locate the file in the Wine prefix or Steam library.
+- **Search online** sends the editable search text to Wikimedia Commons and downloads up to eight previews. Try the game title followed by “logo” or “icon”. The search box starts with the profile name. You can change the query independently of the executable and profile name.
+- **Find missing icons on update (all profiles)** is enabled by default. The editor checks local sources for existing profiles with an executable and no icon when the list loads and when you save profile details. It saves a single match automatically. For multiple matches, choose **Find installed icons** in **Profile details…** to review the options. This also works for profiles with only a name. Clearing an icon keeps it cleared until you change the executable or pick an icon. Uncheck the setting and save details to disable automatic lookup globally.
 
 ## Conversion
 

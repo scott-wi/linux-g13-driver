@@ -6,11 +6,14 @@ import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ExecutionException;
 import java.util.Map;
-import javax.imageio.ImageIO;
 import javax.swing.*;
-import javax.swing.filechooser.FileNameExtensionFilter;
 
 /** Vertical profile browser and editor for icon, application, and selection rules. */
 public final class ProfileSidebar extends JPanel {
@@ -28,12 +31,10 @@ public final class ProfileSidebar extends JPanel {
     private final JList<ProfileStore.Profile> list = new JList<>(model) {
         @Override public boolean getScrollableTracksViewportWidth() { return true; }
     };
-    private final JTextField profileName = new JTextField();
-    private final JTextField application = new JTextField();
     private final JCheckBox automatic = new JCheckBox("Automatic profile selection");
-    private final JCheckBox persistent = new JCheckBox("Persistent profile");
     private final JCheckBox darkMode = new JCheckBox("Dark mode", UiTheme.isDark());
     private final Map<Path, ImageIcon> icons = new HashMap<>();
+    private final Set<ProfileStore.Profile> checkedIcons = new HashSet<>();
     private boolean refreshing;
     private String pressedMenuProfile;
     private String activeProfileId;
@@ -69,14 +70,19 @@ public final class ProfileSidebar extends JPanel {
         list.setCellRenderer(new ProfileRenderer());
         list.addListSelectionListener(event -> {
             if (!event.getValueIsAdjusting() && !refreshing && list.getSelectedValue() != null) {
-                showDetails(list.getSelectedValue());
                 listener.selected(list.getSelectedValue());
             }
         });
         list.addMouseListener(new MouseAdapter() {
             @Override public void mousePressed(MouseEvent event) { maybeShowProfileMenu(event); }
             @Override public void mouseReleased(MouseEvent event) { maybeShowProfileMenu(event); }
-            @Override public void mouseClicked(MouseEvent event) { maybeShowProfileMenu(event); }
+            @Override public void mouseClicked(MouseEvent event) {
+                if (event.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(event)
+                        && list.getSelectedIndex() >= 0
+                        && list.getCellBounds(list.getSelectedIndex(), list.getSelectedIndex()).contains(event.getPoint()))
+                    editDetails(list.getSelectedValue());
+                else maybeShowProfileMenu(event);
+            }
         });
         JPanel browser = new JPanel(new BorderLayout(0, 8));
         JScrollPane profileScroll = new JScrollPane(list);
@@ -90,52 +96,9 @@ public final class ProfileSidebar extends JPanel {
         browser.add(profileButtons, BorderLayout.SOUTH);
         add(browser, BorderLayout.CENTER);
 
-        JPanel details = new JPanel(new GridBagLayout());
-        details.setBorder(UiTheme.sectionBorder("Profile details"));
-        GridBagConstraints row = new GridBagConstraints();
-        row.gridx = 0;
-        row.gridy = 0;
-        row.weightx = 1;
-        row.fill = GridBagConstraints.HORIZONTAL;
-        row.anchor = GridBagConstraints.WEST;
-        row.insets = new Insets(0, 0, 5, 0);
-        details.add(new JLabel("Profile name"), row);
-        row.gridy++;
-        row.insets = new Insets(0, 0, 10, 0);
-        details.add(profileName, row);
-        row.gridy++;
-        row.insets = new Insets(0, 0, 5, 0);
-        details.add(new JLabel("Application executable"), row);
-        application.setToolTipText("Linux name or Windows .exe/path (Wine/Proton); Windows names ignore letter case");
-        row.gridy++;
-        row.insets = new Insets(0, 0, 10, 0);
-        details.add(application, row);
-
-        JButton running = new JButton("Choose running application…");
-        running.addActionListener(event -> ApplicationPicker.show(this, application::setText));
-        row.gridy++;
-        details.add(running, row);
-
-        row.gridy++;
-        row.insets = new Insets(0, 0, 10, 0);
-        details.add(persistent, row);
-
-        JPanel editButtons = new JPanel(new GridLayout(1, 2, 8, 0));
-        JButton save = new JButton("Save details");
-        JButton chooseIcon = new JButton("Choose icon…");
-        editButtons.add(save);
-        editButtons.add(chooseIcon);
-        row.gridy++;
-        details.add(editButtons, row);
-
+        JButton details = new JButton("Profile details…");
+        details.addActionListener(event -> editDetails(list.getSelectedValue()));
         add(details, BorderLayout.SOUTH);
-
-        save.addActionListener(event -> updateSelected(null));
-        chooseIcon.addActionListener(event -> chooseIcon());
-        persistent.addActionListener(event -> {
-            ProfileStore.Profile selected = list.getSelectedValue();
-            if (selected != null) setPersistent(selected, persistent.isSelected());
-        });
         darkMode.addActionListener(event -> listener.themeChanged(darkMode.isSelected()));
         newButton.addActionListener(event -> createProfile());
         importButton.addActionListener(event -> listener.importRequested());
@@ -154,12 +117,54 @@ public final class ProfileSidebar extends JPanel {
             }
             if (selected == null && !model.isEmpty()) selected = model.firstElement();
             list.setSelectedValue(selected, true);
-            showDetails(selected);
+            if (store.findIconsOnUpdate()) findMissingIcons();
+            else checkedIcons.clear();
         } catch (IOException error) {
             listener.error(error);
         } finally {
             refreshing = false;
         }
+    }
+
+    private void findMissingIcons() {
+        var pending = new ArrayList<ProfileStore.Profile>();
+        for (int i = 0; i < model.size(); i++) {
+            var profile = model.get(i);
+            if (profile.icon() == null && !profile.applications().isEmpty() && checkedIcons.add(profile))
+                pending.add(profile);
+        }
+        if (pending.isEmpty()) return;
+        new SwingWorker<Void, ProfileStore.Profile>() {
+            @Override protected Void doInBackground() throws IOException {
+                var search = IconSearch.installed();
+                for (var profile : pending) {
+                    if (!store.findIconsOnUpdate()) break;
+                    if (!store.needsIcon(profile)) continue;
+                    var matches = search.local(store.executableSource(profile), profile.name());
+                    if (matches.size() == 1) publish(store.fillMissingIcon(profile, matches.get(0).image()));
+                }
+                return null;
+            }
+
+            @Override protected void process(List<ProfileStore.Profile> updated) {
+                for (var match : updated) {
+                    if (match.icon() == null) continue;
+                    for (int i = 0; i < model.size(); i++) {
+                        var row = model.get(i);
+                        if (row.id().equals(match.id()) && row.icon() == null) {
+                            model.set(i, match);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            @Override protected void done() {
+                try { get(); }
+                catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+                catch (ExecutionException error) { listener.error(error); }
+            }
+        }.execute();
     }
 
     public ProfileStore.Profile selected() { return list.getSelectedValue(); }
@@ -171,35 +176,18 @@ public final class ProfileSidebar extends JPanel {
         list.repaint();
     }
 
-    private void showDetails(ProfileStore.Profile profile) {
-        if (profile == null) return;
-        profileName.setText(profile.name());
-        application.setText(profile.applications().isEmpty() ? "" : profile.applications().get(0));
-        try {
-            // Resolve selection metadata here so configuration errors are still surfaced promptly.
-            store.defaultProfile();
-            persistent.setSelected(store.persistentProfile()
-                    .map(candidate -> candidate.id().equals(profile.id())).orElse(false));
-        } catch (IOException error) { listener.error(error); }
-    }
-
-    private void updateSelected(Path icon) {
-        try {
-            ProfileStore.Profile updated = store.update(list.getSelectedValue(), profileName.getText(), application.getText(), icon);
+    ProfileDetails details(ProfileStore.Profile profile) throws IOException {
+        return new ProfileDetails(store, profile, updated -> {
             icons.clear();
             refresh(updated);
             listener.selected(updated);
-        } catch (IOException | IllegalArgumentException error) {
-            listener.error(error);
-        }
+        });
     }
 
-    private void chooseIcon() {
-        JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("Choose profile icon");
-        chooser.setFileFilter(new FileNameExtensionFilter("Images", "png", "jpg", "jpeg", "gif", "bmp"));
-        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION)
-            updateSelected(chooser.getSelectedFile().toPath());
+    private void editDetails(ProfileStore.Profile profile) {
+        if (profile == null || !listener.profileChangeAllowed()) return;
+        try { details(profile).showDialog(this); }
+        catch (IOException error) { listener.error(error); }
     }
 
     private void setDefault(ProfileStore.Profile profile) {
@@ -289,6 +277,10 @@ public final class ProfileSidebar extends JPanel {
 
     JPopupMenu profileMenu(ProfileStore.Profile profile) {
         JPopupMenu menu = new JPopupMenu();
+        JMenuItem details = new JMenuItem("Profile details…");
+        details.addActionListener(event -> editDetails(profile));
+        menu.add(details);
+        menu.addSeparator();
         JMenuItem makeDefault = new JMenuItem("Set Default");
         JCheckBoxMenuItem makePersistent = new JCheckBoxMenuItem("Set Persistent");
         JMenuItem copy = new JMenuItem("Copy…");
@@ -388,7 +380,7 @@ public final class ProfileSidebar extends JPanel {
         private ImageIcon loadIcon(ProfileStore.Profile profile) {
             if (profile.icon() != null) return icons.computeIfAbsent(profile.icon(), path -> {
                 try {
-                    BufferedImage image = ImageIO.read(path.toFile());
+                    BufferedImage image = ProfileStore.readIcon(path);
                     return new ImageIcon(image.getScaledInstance(48, 48, Image.SCALE_SMOOTH));
                 } catch (IOException error) { return fallback(profile); }
             });

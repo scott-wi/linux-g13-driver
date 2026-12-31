@@ -74,7 +74,7 @@ final class ApplicationPicker {
         list.addListSelectionListener(event -> choose.setEnabled(list.getSelectedValue() != null));
         refresh.addActionListener(event -> snapshot.load());
         choose.addActionListener(event -> {
-            if (list.getSelectedValue() != null) selected.accept(list.getSelectedValue().executable());
+            if (list.getSelectedValue() != null) selected.accept(list.getSelectedValue().source());
             dialog.dispose();
         });
         cancel.addActionListener(event -> dialog.dispose());
