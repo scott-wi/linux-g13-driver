@@ -298,6 +298,7 @@ public class ProfileImportTest {
         checkRunningApplications(Path.of(args[0]).resolve("picker-proc"));
         Path temp = Path.of(args[0]);
         fixture = temp.resolve("fixture.xml");
+        ProfileIconTest.run(temp.resolve("icons"));
         ProfileJoystickImportTest.run();
         ProfileRepeatImportTest.run(temp.resolve("repeat"));
         ProfileMouseImportTest.run(temp.resolve("mouse"));

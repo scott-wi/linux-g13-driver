@@ -1418,11 +1418,16 @@ public class ProfileGuiTest {
                 ProfileSidebar sidebar = find(gui, ProfileSidebar.class);
                 JList<?> selector = find(sidebar, JList.class);
                 selector.setSelectedValue(saved, true);
-                ProfileImportTest.check(button(sidebar, "Choose running application…") != null,
+                ProfileImportTest.check(button(sidebar, "Profile details…") != null
+                        && button(sidebar, "Choose running application…") == null
+                        && menuItem(sidebar.profileMenu(saved), "Profile details…") != null,
+                        "details must open separately from the profile list");
+                ProfileDetails details = sidebar.details(saved);
+                ProfileImportTest.check(button(details, "Choose running application…") != null,
                         "running application picker is missing");
-                JTextField profileName = textField(sidebar, "Example game");
+                JTextField profileName = textField(details, "Example game");
                 profileName.setText("Renamed example");
-                button(sidebar, "Save details").doClick();
+                button(details, "Save details").doClick();
                 saved = store.find(saved.id());
                 ProfileImportTest.check(saved.name().equals("Renamed example"), "profile name edit was not saved");
                 ProfileImportTest.check(Configs.getConfigDir().equals(store.directory(saved)), "selection did not change editor storage");
@@ -1490,7 +1495,8 @@ public class ProfileGuiTest {
                 ProfileImportTest.check(!automatic.isSelected() && !store.automaticSelectionEnabled(),
                         "automatic selection toggle did not persist across refresh");
                 automatic.doClick();
-                JCheckBox persistentDetails = checkbox(sidebar, "Persistent profile");
+                ProfileDetails rules = sidebar.details(saved);
+                JCheckBox persistentDetails = checkbox(rules, "Persistent profile");
                 ProfileImportTest.check(persistentDetails != null,
                         "persistent profile control is missing from profile details");
                 JComboBox<?> editorLayout = layoutBox(gui);
@@ -1503,6 +1509,7 @@ public class ProfileGuiTest {
                 menuItem(profileMenu, "Set Default").doClick();
                 ProfileImportTest.check(store.defaultProfile().id().equals(saved.id()), "default button failed");
                 persistentDetails.doClick();
+                button(rules, "Save details").doClick();
                 ProfileImportTest.check(store.persistentProfile().orElseThrow().id().equals(saved.id()),
                         "persistent profile details control failed to enable persistence");
                 ProfileImportTest.check(((JCheckBoxMenuItem) menuItem(sidebar.profileMenu(saved), "Set Persistent")).isSelected(),
@@ -1515,16 +1522,18 @@ public class ProfileGuiTest {
                 gui.applyDriverState(new DriverState.Snapshot(saved.id(), 2, "failed", Set.of(), Map.of(), 10000, false));
                 ProfileImportTest.check(hasLabel(gui, "Profile load failed:") && hasLabel(gui, "Pending:"),
                         "failed binding load was presented as confirmed activation");
-                persistentDetails.doClick();
+                rules = sidebar.details(saved);
+                checkbox(rules, "Persistent profile").doClick();
+                button(rules, "Save details").doClick();
                 ProfileImportTest.check(store.persistentProfile().isEmpty(),
                         "persistent profile details control failed to disable persistence");
                 JCheckBoxMenuItem persistence = (JCheckBoxMenuItem) menuItem(sidebar.profileMenu(saved), "Set Persistent");
                 persistence.doClick();
                 ProfileImportTest.check(store.persistentProfile().orElseThrow().id().equals(saved.id()), "persistent toggle failed");
-                ProfileImportTest.check(persistentDetails.isSelected(),
+                ProfileImportTest.check(checkbox(sidebar.details(saved), "Persistent profile").isSelected(),
                         "profile details did not reflect the persistent menu");
                 persistence.doClick();
-                ProfileImportTest.check(store.persistentProfile().isEmpty() && !persistentDetails.isSelected(),
+                ProfileImportTest.check(store.persistentProfile().isEmpty() && !checkbox(sidebar.details(saved), "Persistent profile").isSelected(),
                         "persistent menu failed to disable persistence or update profile details");
                 ProfileImportTest.check(editorLayout.getSelectedIndex() == 2,
                         "persistent profile selection unexpectedly reset the editing layout");

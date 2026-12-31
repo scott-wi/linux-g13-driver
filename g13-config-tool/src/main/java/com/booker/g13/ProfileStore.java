@@ -4,10 +4,12 @@ import java.awt.AlphaComposite;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 import javax.imageio.ImageIO;
+import javax.imageio.stream.MemoryCacheImageInputStream;
 
 /** Named profile storage and selection policy shared with the native driver. */
 public final class ProfileStore {
@@ -107,10 +109,24 @@ public final class ProfileStore {
 
     public void setAutomaticSelectionEnabled(boolean enabled) throws IOException {
         Files.createDirectories(root);
-        Path temp = Files.createTempFile(root, ".automatic-", ".tmp");
+        writeSetting("automatic-selection", enabled);
+    }
+
+    boolean findIconsOnUpdate() throws IOException {
+        Path setting = root.resolve("find-icons-on-update");
+        return !Files.exists(setting) || "enabled".equals(Files.readString(setting).strip());
+    }
+
+    void setFindIconsOnUpdate(boolean enabled) throws IOException {
+        Files.createDirectories(root);
+        writeSetting("find-icons-on-update", enabled);
+    }
+
+    private void writeSetting(String name, boolean enabled) throws IOException {
+        Path temp = Files.createTempFile(root, ".setting-", ".tmp");
         try {
             Files.writeString(temp, enabled ? "enabled\n" : "disabled\n");
-            moveAtomically(temp, root.resolve("automatic-selection"));
+            moveAtomically(temp, root.resolve(name));
         } finally { Files.deleteIfExists(temp); }
     }
 
@@ -196,7 +212,7 @@ public final class ProfileStore {
         }
     }
 
-    public void delete(Profile profile) throws IOException {
+    public synchronized void delete(Profile profile) throws IOException {
         if (profile == null || profile.id().equals("default"))
             throw new IllegalArgumentException("The existing-bindings profile cannot be deleted.");
         Path directory = directory(profile);
@@ -219,19 +235,37 @@ public final class ProfileStore {
     }
 
     public Profile update(Profile profile, String name, String application, Path iconSource) throws IOException {
+        return saveDetails(profile, name, application, iconSource == null ? null : readIcon(iconSource), false);
+    }
+
+    synchronized Profile saveDetails(Profile profile, String name, String application, BufferedImage replacement,
+                        boolean clearIcon) throws IOException {
         name = normalizeName(name);
         for (Profile candidate : list())
             if (!candidate.id().equals(profile.id()) && candidate.name().equalsIgnoreCase(name))
                 throw new IllegalArgumentException("Another profile already uses that name.");
+        String source = executablePath(application);
         application = normalizeApplication(application);
         Path directory = directory(profile);
         Properties metadata = readMetadata(directory);
         metadata.setProperty("name", name);
-        metadata.stringPropertyNames().stream().filter(key -> key.startsWith("application."))
-                .toList().forEach(metadata::remove);
-        if (!application.isBlank()) metadata.setProperty("application.0", application);
+        if (!profile.applications().stream().findFirst().orElse("").equals(application)) {
+            metadata.remove("icon.cleared");
+            metadata.stringPropertyNames().stream().filter(key -> key.startsWith("application."))
+                    .toList().forEach(metadata::remove);
+            if (!application.isBlank()) metadata.setProperty("application.0", application);
+        }
+        if (!source.isEmpty()) metadata.setProperty("executable.path", source);
+        else metadata.remove("executable.path");
+        Path icon = directory.resolve("profile-icon.png");
+        if (replacement != null) {
+            writeIcon(icon, replacement);
+            metadata.remove("icon.cleared");
+        } else if (clearIcon) {
+            Files.deleteIfExists(icon);
+            metadata.setProperty("icon.cleared", "true");
+        }
         writeMetadata(directory, metadata);
-        if (iconSource != null) writeIcon(directory.resolve("profile-icon.png"), iconSource);
         return find(profile.id());
     }
 
@@ -256,6 +290,37 @@ public final class ProfileStore {
         }
     }
 
+    boolean needsIcon(Profile profile) throws IOException {
+        return profile.icon() == null && !profile.applications().isEmpty()
+                && !Boolean.parseBoolean(readMetadata(directory(profile)).getProperty("icon.cleared"));
+    }
+
+    /** A background match may finish after the user edited, cleared, or deleted the profile. */
+    synchronized Profile fillMissingIcon(Profile expected, BufferedImage image) throws IOException {
+        Path dir = directory(expected);
+        if (!Files.isDirectory(dir) || !findIconsOnUpdate()) return expected;
+        var current = readProfile(expected.id(), dir, expected.name());
+        if (!current.equals(expected) || !needsIcon(current)) return current;
+        Path destination = dir.resolve("profile-icon.png");
+        writeIcon(destination, image);
+        return new Profile(current.id(), current.name(), destination, current.applications());
+    }
+
+    String executableSource(Profile profile) throws IOException {
+        if (profile.applications().isEmpty()) return "";
+        String executable = profile.applications().get(0);
+        String path = readMetadata(directory(profile)).getProperty("executable.path", "");
+        return path.startsWith("/") && path.endsWith("/" + executable) ? path : executable;
+    }
+
+    static String executablePath(String value) {
+        String path = value == null ? "" : value.strip();
+        if (path.length() >= 2 && path.startsWith("\"") && path.endsWith("\""))
+            path = path.substring(1, path.length() - 1);
+        if (path.startsWith("Z:\\") || path.startsWith("z:\\")) path = path.substring(2).replace('\\', '/');
+        return path.startsWith("/") && !path.endsWith("/") ? path : "";
+    }
+
     static String normalizeApplication(String value) {
         value = value == null ? "" : value.strip().replace('\\', '/');
         if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\""))
@@ -267,13 +332,34 @@ public final class ProfileStore {
         return value;
     }
 
-    private static void writeIcon(Path destination, Path source) throws IOException {
-        if (!Files.isRegularFile(source) || Files.size(source) > 10 * 1024 * 1024)
-            throw new IOException("Choose an image smaller than 10 MiB.");
-        BufferedImage input = ImageIO.read(source.toFile());
-        if (input == null || input.getWidth() < 1 || input.getHeight() < 1
-                || (long) input.getWidth() * input.getHeight() > 16_000_000L)
-            throw new IOException("The selected file is not a supported image or is too large.");
+    static final int MAX_ICON_BYTES = 10 * 1024 * 1024;
+
+    static BufferedImage readIcon(Path source) throws IOException {
+        if (!Files.isRegularFile(source) || Files.size(source) > MAX_ICON_BYTES)
+            throw new IOException("Choose an image up to 10 MiB.");
+        try (var input = Files.newInputStream(source)) {
+            return readIcon(input.readNBytes(MAX_ICON_BYTES + 1));
+        }
+    }
+
+    static BufferedImage readIcon(byte[] bytes) throws IOException {
+        if (bytes.length > MAX_ICON_BYTES) throw new IOException("Image exceeds 10 MiB.");
+        BufferedImage input;
+        try (var stream = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
+            var readers = ImageIO.getImageReaders(stream);
+            if (!readers.hasNext()) throw new IOException("Unsupported image format.");
+            var reader = readers.next();
+            try {
+                reader.setInput(stream, true, true);
+                if ((long) reader.getWidth(0) * reader.getHeight(0) > 16_000_000L)
+                    throw new IOException("Image exceeds 16 megapixels.");
+                input = reader.read(0);
+            } finally { reader.dispose(); }
+        }
+        return readIcon(input);
+    }
+
+    static BufferedImage readIcon(BufferedImage input) {
         int side = 128;
         double scale = Math.min((double) side / input.getWidth(), (double) side / input.getHeight());
         int width = Math.max(1, (int) Math.round(input.getWidth() * scale));
@@ -284,6 +370,10 @@ public final class ProfileStore {
         graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
         graphics.drawImage(input, (side - width) / 2, (side - height) / 2, width, height, null);
         graphics.dispose();
+        return output;
+    }
+
+    private static void writeIcon(Path destination, BufferedImage output) throws IOException {
         Files.createDirectories(destination.getParent());
         Path temp = Files.createTempFile(destination.getParent(), ".icon-", ".png");
         try {
