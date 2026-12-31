@@ -156,13 +156,19 @@ Drag a macro step to the insertion line to move it. Use **Shift** or **Ctrl** to
 
 Click a delay value to edit it inline, or select the step and press **F2**. **Add delay** inserts a selected 100 ms value ready to type over. Enter a duration from 0 to 60000 ms and press **Enter** or click away to apply it. **Escape** cancels that edit. **Delete** removes selected steps. **Playback** shows the delay between repeats when the macro repeats. Choose **Fixed count** to set the number of plays.
 
+To see which macros are running, open a **Macro** command, select **Choose color…** beside **LCD color while running**, then click **Apply color** and **Save command**. The G13 backlight cycles through the distinct colors of running macros and the active layout color, half a second per color. A toggle keeps its color in the cycle until you stop it. **Clear color** removes the indicator for that command when you save. Macros start with this setting off.
+
+The command list shows a swatch beside each macro with a saved color. **Screen color…** shows the active editing layout’s swatch. In either picker, compare **Current** and **New** as you drag on the wheel, adjust brightness, or enter a hex or RGB value. Arrow keys change hue and saturation. **Reset** restores the starting color and **Esc** cancels.
+
 Joystick detection in games: The driver connects **G13 Joystick** only when the active profile’s current layout uses analog axes or an assigned gamepad button. To disconnect it, choose **Mapped keys** and clear or remap any gamepad buttons in that layout. Check the stick press (G25), chords, and macros too. Other layouts and unused commands can keep their joystick settings.
 
-Saving: Assignments, color, and joystick changes save automatically. In **Edit command…**, **Button assignments** lists every button using the command across M1–M3 in the editing profile. Click **Remove** beside a button, then **Save command** to apply the changes. **Cancel** discards the draft, including pending removals. The command stays in the list even after its last assignment is removed. The keypad preview shows command names. Hold **Shift** to see the action chips instead. Labels shrink to 8 pt and clip inside the button. Hover for the full name. Space appears as **␣** and layout switches as **M1**, **M2**, or **M3**. Renaming a command updates every button that uses it. Configuration lives in `$XDG_CONFIG_HOME/g13` (normally `~/.config/g13`); named profiles have their own `profiles/<UUID>/` directories.
+Saving: Button assignments, layout color, and joystick changes save automatically. Click **Save command** to apply macro colors and other command edits. In **Edit command…**, **Button assignments** lists every button using the command across M1–M3 in the editing profile. Click **Remove** beside a button, then **Save command** to apply the changes. **Cancel** discards the draft, including pending removals. The command stays in the list even after its last assignment is removed. The keypad preview shows command names. Hold **Shift** to see the action chips instead. Labels shrink to 8 pt and clip inside the button. Hover for the full name. Space appears as **␣** and layout switches as **M1**, **M2**, or **M3**. Renaming a command updates every button that uses it. Configuration lives in `$XDG_CONFIG_HOME/g13` (normally `~/.config/g13`); named profiles have their own `profiles/<UUID>/` directories.
 
 Reloading: Command saves also refresh binding files to notify the driver. On first GUI launch, existing profiles migrate automatically, with original bank backups and legacy macro files preserved. Install the matching GUI and driver together; older versions cannot read command references. See [migration and rollback](docs/profile-import.md#configuration-migration-and-rollback). See [the architecture guide](docs/architecture.md).
 
 ![Command dialog with text and playback settings](docs/CommandEditor.png)
+
+The LCD in the keypad preview mirrors the physical screen in normal and theatre views. It follows the active profile, clock, macro pages, custom pipe text and half-second backlight cycle. If the driver stops reporting, the preview clears the text and uses the editing layout’s color.
 
 Appearance: Use **Dark mode** in the profiles sidebar. Drag dividers to resize sidebars, use edge chevrons to hide/show them, or choose the expand icon for theatre view. Double-click the preview to reopen the editor.
 
@@ -171,6 +177,21 @@ Appearance: Use **Dark mode** in the profiles sidebar. Drag dividers to resize s
 ![Theatre view with both sidebars hidden](docs/ConfigTool-theatre.png)
 
 These images use synthetic sample configuration. [Regenerate the screenshots](docs/screenshots/README.md) from current sources without accessing your device or settings.
+
+### Profile, clock and active macros on the G13 LCD
+
+When idle, the LCD shows the active profile name above the local time, weekday and date in two large rows. It follows the driver’s desktop locale for 12- or 24-hour time and omits AM/PM. For example, at 9:05 in the evening on a 12-hour system:
+
+```text
+       Default
+09:05 Wed 12/30 2026
+```
+
+The weekday comes first in the date. A day-first system using a 24-hour clock shows `21:05 Wed 30/12 2026`. Profile names use the first 20 characters that fit on the LCD, without an ellipsis.
+
+The physical LCD lists up to four running macro names at once in large text. The names stay visible through repeat delays and backlight changes, including for macros without a color. If more than four names are active, the display advances to the next page every two seconds. Names longer than 20 characters end with `...`.
+
+When the last macro stops, the display returns to the profile and clock. A script can override that idle screen by sending text through the LCD pipe. Send a blank line to return to the clock.
 
 ### Using the Display (scripting)
 
@@ -191,7 +212,7 @@ printf 'Hello World!\n' > "$PIPE"
 printf 'CPU: 50%%\nRAM: 4GB\n' > "$PIPE"
 ```
 
-Only one font size is implemented. The optional monitor example is `g13-driver/src/scripts/g13_monitor.py` and requires Python with psutil. Writing to a FIFO waits until a reader is available.
+Pipe text uses the standard 5×7 font. The driver keeps reading the pipe while the macro list is visible. The optional monitor example is `g13-driver/src/scripts/g13_monitor.py` and requires Python with psutil. Writing to a FIFO waits until a reader is available.
 
 
 ### Release status and rollback

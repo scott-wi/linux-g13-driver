@@ -80,7 +80,8 @@ public final class UiTheme {
         UIManager.put("window", new ColorUIResource(background));
         UIManager.put("windowText", new ColorUIResource(text));
 
-        putColor(background, "Panel.background", "OptionPane.background", "ScrollPane.background", "Viewport.background");
+        putColor(background, "Panel.background", "OptionPane.background", "ScrollPane.background", "Viewport.background",
+                "Slider.background");
         putColor(surface, "Button.background", "ToggleButton.background", "ComboBox.background", "List.background",
                 "Table.background", "Menu.background", "MenuItem.background",
                 "PopupMenu.background", "ToolTip.background");

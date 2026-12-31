@@ -165,7 +165,11 @@ final class CommandEditor {
         repeat.add(delay);
         repeat.add(countLabel);
         repeat.add(count);
-        macroCard.add(repeat, BorderLayout.SOUTH);
+        MacroColor macroColor = new MacroColor(draft.getProperty("color"));
+        JPanel settings = new JPanel(new BorderLayout(0, 8));
+        settings.add(repeat, BorderLayout.NORTH);
+        settings.add(macroColor, BorderLayout.SOUTH);
+        macroCard.add(settings, BorderLayout.SOUTH);
         // Reserve one row for the widest mode before hiding unused repeat controls.
         int macroWidth = Math.max(650, macroCard.getPreferredSize().width);
         Runnable updatePlayback = () -> {
@@ -213,7 +217,7 @@ final class CommandEditor {
             boolean isMacro = type.getSelectedIndex() == 3;
             cards.setMinimumSize(isMacro ? new Dimension(macroWidth, 300) : new Dimension(500, 80));
             cards.setPreferredSize(new Dimension(isMacro ? macroWidth : 560,
-                    switch (type.getSelectedIndex()) { case 0 -> 140; case 2 -> 160; case 3 -> 480; default -> 80; }));
+                    switch (type.getSelectedIndex()) { case 0 -> 140; case 2 -> 160; case 3 -> 480 + macroColor.getPreferredSize().height + 8; default -> 80; }));
             panel.revalidate(); panel.firePropertyChange("commandType", -1, type.getSelectedIndex());
         };
         type.addActionListener(e -> showType.run()); showType.run();
@@ -233,6 +237,7 @@ final class CommandEditor {
                     case 3 -> {
                         macro.commitDraft(); validateSequence(draft.getProperty("sequence", ""));
                         draft.setProperty("action", "s");
+                        macroColor.save(draft);
                         draft.setProperty("repeatmode", new String[]{"none", "pressed", "toggle", "count"}[playback.getSelectedIndex()]);
                         draft.setProperty("repeatdelay", delay.getValue().toString()); draft.setProperty("repeatcount", count.getValue().toString());
                     }
@@ -246,6 +251,38 @@ final class CommandEditor {
                 if (type.getSelectedIndex() != 6) draft.remove("unsupported");
                 return draft;
         }, macro, capture, quickCapture);
+    }
+
+    static final class MacroColor extends JPanel {
+        private final JButton choose = new JButton();
+        private final JButton clear = new JButton("Clear color");
+        private Color selected;
+
+        MacroColor(String value) {
+            super(new FlowLayout(FlowLayout.LEADING, 8, 0));
+            add(label("LCD color while running", choose));
+            add(choose);
+            add(clear);
+            choose.addActionListener(event -> {
+                Color color = ScreenColorPicker.showDialog(this, "Macro LCD color", selected);
+                if (color != null) select(color);
+            });
+            clear.addActionListener(event -> select(null));
+            select(ScreenColorPicker.parse(value));
+        }
+
+        void select(Color color) {
+            selected = color;
+            choose.setText(color == null ? "Choose color…" : ScreenColorPicker.hex(color) + "…");
+            choose.setIcon(new ScreenColorPicker.Swatch(color));
+            choose.setToolTipText(color == null ? "No macro color" : "Change LCD color");
+            clear.setEnabled(color != null);
+        }
+
+        void save(Properties draft) {
+            if (selected == null) draft.remove("color");
+            else draft.setProperty("color", ScreenColorPicker.rgb(selected));
+        }
     }
     private static JLabel label(String text, JComponent component) {
         JLabel label = new JLabel(text);

@@ -19,6 +19,7 @@ public class KeybindPanel extends JPanel {
     private final JLabel selectedKey = new JLabel(DRAG_HINT);
     private final JButton assign = new JButton("Assign to button");
     private final JButton unassign = new JButton("Unassign button");
+    private final JButton color = new JButton("Screen color…");
     private final JComboBox<String> joystick = new JComboBox<>(new String[]{"Mapped keys", "Analog joystick"});
     private Properties[] layouts;
     private Properties bindings;
@@ -31,7 +32,7 @@ public class KeybindPanel extends JPanel {
     public KeybindPanel() {
         super(new BorderLayout(8, 10)); setBorder(UiTheme.sectionBorder("Commands"));
         JPanel settings = new JPanel(new GridLayout(0, 1, 6, 6));
-        JButton color = new JButton("Screen color…"); settings.add(color); settings.add(joystick); settings.add(selectedKey);
+        settings.add(color); settings.add(joystick); settings.add(selectedKey);
         add(settings, BorderLayout.NORTH);
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setCellRenderer(new CommandListRenderer());
@@ -62,16 +63,32 @@ public class KeybindPanel extends JPanel {
         joystick.addActionListener(e -> { if (!loading && bindings != null) { bindings.setProperty("stick", joystick.getSelectedIndex() == 1 ? "absolute" : "keys"); save(); } });
         color.addActionListener(e -> {
             if (bindings == null) return;
-            String[] rgb = bindings.getProperty("color", "255,255,255").split(",");
-            Color chosen = JColorChooser.showDialog(this, "Screen color", new Color(Integer.parseInt(rgb[0]), Integer.parseInt(rgb[1]), Integer.parseInt(rgb[2])));
-            if (chosen != null) { bindings.setProperty("color", chosen.getRed() + "," + chosen.getGreen() + "," + chosen.getBlue()); save(); }
+            Properties edited = bindings;
+            Color chosen = ScreenColorPicker.showDialog(this, "Screen color", layoutColor());
+            if (chosen != null && bindings == edited) {
+                bindings.setProperty("color", ScreenColorPicker.rgb(chosen));
+                showLayoutColor();
+                save();
+            }
         });
         setSelectedKey(null);
     }
+    Color layoutColor() {
+        Color value = ScreenColorPicker.parse(bindings.getProperty("color"));
+        return value == null ? Color.WHITE : value;
+    }
+
+    private void showLayoutColor() {
+        Color current = layoutColor();
+        color.setIcon(new ScreenColorPicker.Swatch(current));
+        color.setToolTipText("Screen color " + ScreenColorPicker.hex(current));
+    }
+
     public void setBindings(int bank, Properties[] layouts) {
         this.layouts = layouts;
         this.bank = bank;
         this.bindings = layouts[bank];
+        showLayoutColor();
         loading = true;
         joystick.setSelectedIndex("absolute".equals(bindings.getProperty("stick")) ? 1 : 0); loading = false;
         reloadCommands(); setSelectedKey(null);

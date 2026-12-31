@@ -2,6 +2,7 @@
 #define __G13_H__
 
 #include <string>
+#include <chrono>
 #include <vector>
 #include <memory>
 #include <map>
@@ -18,7 +19,7 @@ private:
     std::vector<std::unique_ptr<G13Action>> actions;
 
     libusb_device        *device;       
-    libusb_device_handle *handle;        
+    libusb_device_handle *handle = nullptr;
     int                   uinput_file;   
 
     int                   loaded;        
@@ -32,6 +33,25 @@ private:
     bool                  bank_switch_held[G13_NUM_KEYS];
 
     unsigned char lcd_buffer[G13_LCD_BUFFER_SIZE];
+    std::string lcd_frame;
+    bool lcd_dirty = false;
+    ScreenColor layout_color = {128, 128, 128};
+    ScreenColor displayed_color = layout_color;
+    std::vector<ScreenColor> color_cycle;
+    std::chrono::steady_clock::time_point next_color_change;
+    void update_display(std::chrono::steady_clock::time_point now);
+    void update_backlight(std::chrono::steady_clock::time_point now);
+    void display_color(ScreenColor color);
+    std::vector<std::string> lcd_names;
+    size_t lcd_page = 0;
+    std::chrono::steady_clock::time_point next_lcd_page;
+    std::optional<std::string> fifo_text;
+    void update_macro_lcd(std::vector<std::string> names, std::chrono::steady_clock::time_point now);
+    std::string idle_profile;
+    std::string idle_clock;
+    static std::string clock_line(const tm& local, const std::string& date_format, const std::string& time_format);
+    void draw_idle_lcd(time_t now = time(nullptr));
+    void write_lcd_line(int y, const std::string& text, bool large);
 
     // Feature: Live-Reload
     time_t last_config_mtime;
@@ -75,13 +95,11 @@ public:
     void start();
     void stop();
     void loadBindings();
-    void setColor(int r, int g, int b);
 
     // --- LCD ---
     void clear_lcd_buffer();
     void set_pixel(int x, int y, bool on);
     void write_lcd();
-    void draw_test_pattern();
     void write_char(int x, int y, char c);
     void write_text(int x, int y, const std::string& text);
 };

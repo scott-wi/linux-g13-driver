@@ -339,6 +339,24 @@ public class ProfileGuiTest {
         gui.applyDriverState(new DriverState.Snapshot("default", 2, "active", Set.of(), Map.of(), 25000, true));
     }
 
+    static void checkScreen(ImageMap map, Color expected) {
+        Point center = map.imagePointToComponent(244, 55);
+        ProfileImportTest.check(map.contains(center), "keypad preview cropped the LCD");
+        BufferedImage image = new BufferedImage(map.getWidth(), map.getHeight(), BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = image.createGraphics();
+        map.paint(graphics);
+        graphics.dispose();
+        ProfileImportTest.check(image.getRGB(center.x, center.y) == expected.getRGB(),
+                "LCD preview did not show " + expected);
+    }
+
+    // The preview center is pixel (80,21), bit 5 of the third 160-byte strip.
+    static String centerFrame() {
+        byte[] frame = new byte[160 * 6];
+        for (int x = 77; x <= 83; ++x) frame[320 + x] = 0x7c;
+        return java.util.HexFormat.of().formatHex(frame);
+    }
+
     static void checkHardwareLayouts(G13 gui) throws Exception {
         ImageMap map = find(gui, ImageMap.class);
         KeybindPanel editor = find(gui, KeybindPanel.class);
@@ -358,15 +376,48 @@ public class ProfileGuiTest {
                 "background M2 change did not update preview and selected-key editor");
         layouts.setSelectedIndex(0);
         gui.applyDriverState(new DriverState.Snapshot(profileId, 1, "100"));
+        checkScreen(map, editor.layoutColor());
+        Properties feedback = new Properties();
+        feedback.setProperty("profile", profileId);
+        feedback.setProperty("layout", "1");
+        feedback.setProperty("layout-event", "100");
+        feedback.setProperty("bindings-loaded", "true");
+        feedback.setProperty("screen-color", "255,0,0");
+        gui.applyDriverState(DriverState.parse(feedback).orElseThrow());
+        checkScreen(map, Color.RED);
+        feedback.setProperty("screen-color", "0,255,0");
+        gui.applyDriverState(DriverState.parse(feedback).orElseThrow());
+        checkScreen(map, Color.GREEN);
+        feedback.setProperty("lcd-frame", centerFrame());
+        gui.applyDriverState(DriverState.parse(feedback).orElseThrow());
+        checkScreen(map, Color.BLACK);
+        feedback.setProperty("screen-color", "0,0,204");
+        gui.applyDriverState(DriverState.parse(feedback).orElseThrow());
+        checkScreen(map, Color.WHITE);
+        feedback.setProperty("screen-color", "0,255,0");
+        for (String invalid : new String[]{"00", "zz".repeat(960), ""}) {
+            feedback.setProperty("lcd-frame", invalid);
+            gui.applyDriverState(DriverState.parse(feedback).orElseThrow());
+            checkScreen(map, Color.GREEN);
+        }
+        feedback.setProperty("screen-color", "999,0,0");
+        gui.applyDriverState(DriverState.parse(feedback).orElseThrow());
+        checkScreen(map, editor.layoutColor());
         ProfileImportTest.check(layouts.getSelectedIndex() == 0, "unchanged poll overwrote manual editing layout");
         gui.applyDriverState(new DriverState.Snapshot(profileId, 1, "101"));
         ProfileImportTest.check(layouts.getSelectedIndex() == 1, "reselecting the hardware layout did not synchronize");
         toggle(gui, "Theatre").doClick();
-        gui.applyDriverState(new DriverState.Snapshot("default", 2, "102"));
+        layout(gui);
+        gui.applyDriverState(new DriverState.Snapshot("default", 2, "102", Set.of(), Map.of(), 20000, true, Color.BLUE, ""));
+        checkScreen(map, Color.BLUE);
+        gui.applyDriverState(new DriverState.Snapshot("default", 2, "102", Set.of(), Map.of(), 20000, true, Color.BLUE, centerFrame()));
+        checkScreen(map, Color.WHITE);
         ProfileImportTest.check(layouts.getSelectedIndex() == 2 && toggle(gui, "Theatre").isSelected()
                 && profiles.selected().id().equals(profileId)
                 && Key.getKeyFor(0).getMappedValue().equals(JavaToLinuxKeymapping.cKeyCodeToString(18)),
                 "hardware change did not update theatre or unexpectedly changed the editing profile");
+        gui.clearDriverState();
+        checkScreen(map, editor.layoutColor());
         gui.applyDriverState(new DriverState.Snapshot(profileId, 0, ""));
         ProfileImportTest.check(layouts.getSelectedIndex() == 0, "legacy driver layout changes stopped working");
         for (int i = 0; i < 3; i++) ProfileImportTest.check(Arrays.equals(before[i],
@@ -570,6 +621,63 @@ public class ProfileGuiTest {
         ProfileImportTest.check("kd.18,d.52,ku.18".equals(original.getProperty("sequence")), "editing changed live command");
     }
 
+    static void checkColorPicker() {
+        for (boolean dark : new boolean[]{false, true}) {
+            UiTheme.apply(dark);
+            Color initial = new Color(12, 80, 255);
+            var picker = new ScreenColorPicker(initial);
+            picker.setSize(picker.getPreferredSize());
+            layout(picker);
+            JTextField hex = textField(picker, "#0C50FF");
+            JTextField rgb = textField(picker, "12,80,255");
+            var slider = find(picker, JSlider.class);
+            BufferedImage image = new BufferedImage(picker.getWidth(), picker.getHeight(), BufferedImage.TYPE_INT_RGB);
+            Graphics2D graphics = image.createGraphics();
+            picker.printAll(graphics);
+            graphics.dispose();
+            Point corner = SwingUtilities.convertPoint(slider, 2, 2, picker);
+            ProfileImportTest.check(slider.getBackground().equals(picker.getBackground())
+                    && image.getRGB(corner.x, corner.y) == picker.getBackground().getRGB(),
+                    "brightness slider background does not match the picker theme");
+            hex.setText("ff0080");
+            ProfileImportTest.check("255,0,128".equals(rgb.getText()), "hex did not update RGB");
+            rgb.setText("300,0,0");
+            ProfileImportTest.check(picker.selection() == null, "invalid color could be applied");
+            rgb.setText("0, 128, 0");
+            ProfileImportTest.check("#008000".equals(hex.getText()) && slider.getValue() == 128,
+                    "RGB edit did not update brightness and hex");
+            slider.setValue(0);
+            ProfileImportTest.check(Color.BLACK.equals(picker.selection()), "zero brightness must produce black");
+            slider.setValue(255);
+            ProfileImportTest.check(Color.GREEN.equals(picker.selection()), "brightness lost the chosen hue at black");
+            var wheel = (JComponent) picker.getComponent(0);
+            int x = wheel.getWidth() / 2, y = wheel.getHeight() / 2;
+            wheel.dispatchEvent(new java.awt.event.MouseEvent(wheel, java.awt.event.MouseEvent.MOUSE_PRESSED,
+                    0, 0, x, y, 1, false, java.awt.event.MouseEvent.BUTTON1));
+            ProfileImportTest.check(Color.WHITE.equals(picker.selection()), "center of color wheel is not white");
+            wheel.dispatchEvent(new java.awt.event.MouseEvent(wheel, java.awt.event.MouseEvent.MOUSE_DRAGGED,
+                    0, java.awt.event.InputEvent.BUTTON1_DOWN_MASK, x * 2, y, 0, false));
+            ProfileImportTest.check(Color.RED.equals(picker.selection()), "dragging beyond wheel edge failed to clamp saturation");
+            var arrow = new KeyEvent(wheel, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_RIGHT, KeyEvent.CHAR_UNDEFINED);
+            for (var listener : wheel.getKeyListeners()) listener.keyPressed(arrow);
+            ProfileImportTest.check(picker.selection().getGreen() > 0, "right arrow did not change hue");
+            picker.reset();
+            ProfileImportTest.check(initial.equals(picker.selection()), "reset lost original LCD color");
+
+            KeybindPanel panel = new KeybindPanel();
+            Properties[] layouts = {new Properties(), new Properties(), new Properties()};
+            layouts[0].setProperty("color", "12,80,255");
+            panel.setBindings(0, layouts);
+            JButton screen = button(panel, "Screen color…");
+            ProfileImportTest.check(((ScreenColorPicker.Swatch)screen.getIcon()).color().equals(initial),
+                    "layout swatch missed saved color");
+            panel.setBindings(1, layouts);
+            ProfileImportTest.check(((ScreenColorPicker.Swatch)screen.getIcon()).color().equals(Color.WHITE),
+                    "layout swatch retained previous layout color");
+        }
+        UiTheme.apply(false);
+    }
+
     static void checkMacroLayout() {
         Properties command = new Properties();
         command.setProperty("action", "s");
@@ -584,6 +692,10 @@ public class ProfileGuiTest {
             pane.setSize(pane.getPreferredSize());
             var list = find(view.macro(), JList.class);
             var playback = combo(pane, "Once");
+            var color = find(pane, CommandEditor.MacroColor.class);
+            ProfileImportTest.check(!button(color, "Clear color").isEnabled(), "new macro has a color");
+            color.select(new Color(0, 128, 255));
+            ProfileImportTest.check(!command.containsKey("color"), "color selection changed live command");
             var row = playback.getParent();
             JSpinner delay = find(row, JSpinner.class);
             JSpinner count = (JSpinner) row.getComponent(row.getComponentCount() - 1);
@@ -602,6 +714,13 @@ public class ProfileGuiTest {
                         "macro list has fewer than ten visible steps");
             }
             var saved = view.commit().get();
+            ProfileImportTest.check("0,128,255".equals(saved.getProperty("color")), "macro color missing from draft");
+            var reopened = CommandEditor.build(saved);
+            var restored = find(reopened.panel(), CommandEditor.MacroColor.class);
+            ProfileImportTest.check(button(restored, "#0080FF…").getIcon() != null, "missing saved color swatch");
+            button(restored, "Clear color").doClick();
+            ProfileImportTest.check(!reopened.commit().get().containsKey("color") && saved.containsKey("color"),
+                    "clearing the macro color must only affect the draft");
             ProfileImportTest.check("250".equals(saved.getProperty("repeatdelay")) && "8".equals(saved.getProperty("repeatcount")),
                     "changing playback modes lost draft settings");
             JButton edit = button(pane, "Edit delay"), delete = button(pane, "Delete step");
@@ -797,8 +916,15 @@ public class ProfileGuiTest {
             UiTheme.apply(dark);
             JList<Properties> list = new JList<>();
             list.setSize(320, 100);
+            command.setProperty("color", "255,0,128");
+            renderer.getListCellRendererComponent(list, command, 0, false, false);
+            JLabel name = (JLabel) renderer.getComponent(0);
+            ProfileImportTest.check(name.getIcon() != null && renderer.getToolTipText().contains("#FF0080"),
+                    "command list omitted saved macro color");
+            command.remove("color");
             for (boolean selected : new boolean[]{true, false}) {
                 var row = renderer.getListCellRendererComponent(list, command, 0, selected, selected);
+                ProfileImportTest.check(name.getIcon() == null, "reused row retained a previous command's color");
                 ProfileImportTest.check(hasLabel(renderer, title) && hasLabel(renderer, "Macro")
                         && renderer.getToolTipText().contains(title)
                         && renderer.getAccessibleContext().getAccessibleName().contains("Macro"),
@@ -1208,6 +1334,7 @@ public class ProfileGuiTest {
                 checkWindowRestore();
                 checkStepReordering();
                 checkInlineDelay();
+                checkColorPicker();
                 checkMacroLayout();
                 checkMacroRecording();
                 checkMacroEvents();
@@ -1310,7 +1437,13 @@ public class ProfileGuiTest {
                 ProfileImportTest.check(checkDropdownUis(dialog.panel()) >= 5, "command dialog dropdowns do not use themed behavior");
                 textField(dialog.panel(), command.getProperty("name")).setText("Draft command name");
                 combo(dialog.panel(), "Once").setSelectedIndex(2);
+                find(dialog.panel(), CommandEditor.MacroColor.class).select(new Color(250, 40, 0));
                 Properties staged = dialog.commit().get();
+                CommandStore.save(Configs.getConfigDir(), staged);
+                Properties stored = CommandStore.load(Configs.getConfigDir()).stream()
+                        .filter(c -> c.getProperty("id").equals(command.getProperty("id"))).findFirst().orElseThrow();
+                ProfileImportTest.check("250,40,0".equals(stored.getProperty("color")) && !command.containsKey("color"),
+                        "text macro color did not round-trip through command storage");
                 ProfileImportTest.check("Draft command name".equals(staged.getProperty("name")) && !staged.getProperty("name").equals(command.getProperty("name")), "dialog mutated the live command before Save");
                 ProfileImportTest.check("toggle".equals(staged.getProperty("repeatmode")), "command dialog did not save toggle playback");
                 Properties unsupported = new Properties(); unsupported.setProperty("id", "unsupported"); unsupported.setProperty("name", "DPI"); unsupported.setProperty("action", "unsupported"); unsupported.setProperty("unsupported", "mouse-specific DPI");

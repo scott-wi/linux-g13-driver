@@ -45,6 +45,8 @@ final class CommandListRenderer extends JPanel implements ListCellRenderer<Prope
         name.setFont(list.getFont());
         name.setEnabled(list.isEnabled());
         name.setText(CommandChip.compactLabel(title));
+        Color color = "s".equals(command.getProperty("action")) ? ScreenColorPicker.parse(command.getProperty("color")) : null;
+        name.setIcon(color == null ? null : new ScreenColorPicker.Swatch(color));
         setComponentOrientation(list.getComponentOrientation());
         setBorder(focus ? BorderFactory.createCompoundBorder(UIManager.getBorder("List.focusCellHighlightBorder"), PADDING) : ROW);
         chip.setText(detail.text());
@@ -53,6 +55,7 @@ final class CommandListRenderer extends JPanel implements ListCellRenderer<Prope
         chip.setForeground(detail.foreground());
 
         String description = title + " [" + detail.text() + "]";
+        if (color != null) description += " · LCD " + ScreenColorPicker.hex(color);
         setToolTipText(command.getProperty("unsupported", description));
         getAccessibleContext().setAccessibleName(description);
         // Offscreen list rendering has no native peer to validate the row layout.

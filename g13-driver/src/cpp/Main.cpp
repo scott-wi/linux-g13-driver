@@ -1,4 +1,5 @@
 #include <iostream> 
+#include <clocale>
 #include <fstream>
 #include <vector>
 #include <map>
@@ -185,6 +186,7 @@ extern "C" int main(int argc, char *argv[]) {
 
     // 1. Initialize GTK
     gtk_init(&argc, &argv);
+    std::setlocale(LC_TIME, ""); // Use the desktop's date order before starting device threads.
 
     // 2. Determine paths (Not strictly needed for GUI anymore, but kept for logging/future use if needed)
     // removed the complex JAR path logic since we use the wrapper script now.

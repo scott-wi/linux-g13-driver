@@ -1,5 +1,6 @@
 package com.booker.g13;
 
+import java.awt.Color;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -10,17 +11,25 @@ import java.util.Set;
 import java.util.Map;
 import java.util.HashSet;
 import java.util.HashMap;
+import java.util.HexFormat;
 
 /** Read the active profile and M-layout published by the running driver. */
 final class DriverState {
     record Snapshot(String profileId, int layout, String layoutEvent, Set<Integer> pressedKeys,
-                    Map<Integer, Long> pressEvents, long updatedAt, boolean bindingsLoaded) {
+                    Map<Integer, Long> pressEvents, long updatedAt, boolean bindingsLoaded,
+                    Color screenColor, String lcdFrame) {
         Snapshot(String profileId, int layout, String layoutEvent) {
-            this(profileId, layout, layoutEvent, Set.of(), Map.of(), 0, false);
+            this(profileId, layout, layoutEvent, Set.of(), Map.of(), 0, false, null, "");
+        }
+        Snapshot(String profileId, int layout, String layoutEvent, Set<Integer> pressedKeys,
+                 Map<Integer, Long> pressEvents, long updatedAt, boolean bindingsLoaded) {
+            this(profileId, layout, layoutEvent, pressedKeys, pressEvents, updatedAt, bindingsLoaded, null, "");
         }
         Snapshot {
             pressedKeys = Set.copyOf(pressedKeys);
             pressEvents = Map.copyOf(pressEvents);
+            if (lcdFrame == null || lcdFrame.length() != 160 * 6 * 2 || !lcdFrame.chars().allMatch(HexFormat::isHexDigit))
+                lcdFrame = "";
         }
     }
 
@@ -78,7 +87,8 @@ final class DriverState {
             }
             if ((profile.equals("default") || profile.matches("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"))
                     && layout >= 0 && layout <= 2) return Optional.of(new Snapshot(profile, layout, state.getProperty("layout-event", ""), pressed, events, updatedAt,
-                            "true".equals(state.getProperty("bindings-loaded"))));
+                            "true".equals(state.getProperty("bindings-loaded")),
+                            ScreenColorPicker.parse(state.getProperty("screen-color")), state.getProperty("lcd-frame", "")));
         } catch (NumberFormatException ignored) {}
         return Optional.empty();
     }

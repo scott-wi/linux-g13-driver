@@ -63,8 +63,8 @@ std::unique_ptr<MacroAction::Event> MacroAction::tokenToEvent(const std::string&
     return nullptr;
 }
 
-MacroAction::MacroAction(const std::string& sequence)
-    : _repeats(0), _is_macro_running(false), _should_stop(false) {
+MacroAction::MacroAction(const std::string& sequence, MacroDisplay display)
+    : _repeats(0), _display(std::move(display)), _is_macro_running(false), _should_stop(false) {
 
     std::stringstream ss(sequence);
     std::string token;
