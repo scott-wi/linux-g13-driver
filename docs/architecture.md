@@ -8,7 +8,7 @@ The GUI already provides a clickable keypad image with polygon hit areas, hover 
 
 Dropdowns use a shared themed Swing UI that opens mouse-triggered popups only after the click completes. This covers the layout selectors, joystick mode, macro selectors/type, and dialog dropdowns; keyboard navigation and popup-list selection remain standard Swing behavior.
 
-The editor saves its normal window bounds and open state in `window.properties` at the configuration root. Each driver startup checks for an open editor. The GUI reopens on the display with the most overlap, fitting inside its available desktop area. A disconnected display falls back to the primary screen. Closing the configuration window explicitly keeps the next driver startup tray-only.
+The editor saves its normal window bounds and open state in `window.properties` at the configuration root. The driver starts one editor in the background. It prepares the Swing window without showing it unless the saved state calls for a restore. A tray click checks the Java file lock on `editor.lock` and updates its timestamp to notify the editor directly. If the lock has no owner, the driver launches the editor on demand. Closing the tray-launched window hides it and pauses device polling until the next activation. The editor exits with the driver. The GUI reopens on the display with the most overlap, fitting inside its available desktop area. A disconnected display falls back to the primary screen. Closing the configuration window explicitly keeps the next driver startup tray-only.
 
 ## Runtime flow and source map
 

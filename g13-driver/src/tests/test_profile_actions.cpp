@@ -12,6 +12,7 @@
 #include <csignal>
 #include <libusb-1.0/libusb.h>
 #include <unistd.h>
+#include <fcntl.h>
 #define private public
 #include "G13.h"
 #undef private
@@ -101,6 +102,22 @@ int main(int argc, char** argv) {
     setenv("G13_PROC_ROOT", proc.c_str(), 1);
     std::filesystem::create_directories(root);
     std::filesystem::create_directories(proc);
+    assert(!ConfigPath::activateGui());
+    auto editor = root + "/editor.lock";
+    int owner = open(editor.c_str(), O_CREAT | O_WRONLY, 0600);
+    assert(owner >= 0);
+    assert(!ConfigPath::activateGui()); // Leftover file after shutdown.
+    // An independent open-file-description lock conflicts with the driver's POSIX query.
+    struct flock lock{};
+    lock.l_type = F_WRLCK;
+    lock.l_whence = SEEK_SET;
+    assert(fcntl(owner, F_OFD_SETLK, &lock) == 0);
+    std::filesystem::last_write_time(editor, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
+    auto before = std::filesystem::last_write_time(editor);
+    assert(ConfigPath::activateGui());
+    assert(std::filesystem::last_write_time(editor) != before);
+    close(owner);
+    assert(!ConfigPath::activateGui());
     assert(!ConfigPath::shouldRestoreGui());
     std::ofstream(root + "/window.properties") << "# window state\nx=-1500\nopen=true\n";
     assert(ConfigPath::shouldRestoreGui());

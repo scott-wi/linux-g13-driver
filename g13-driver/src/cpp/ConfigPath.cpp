@@ -1,6 +1,7 @@
 #include "ConfigPath.h"
 #include <cstdlib>
 #include <sys/stat.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <pwd.h>
 #include <iostream>
@@ -54,6 +55,20 @@ bool ConfigPath::shouldRestoreGui() {
         if (line == "open=true") return true;
     }
     return false;
+}
+
+// The Swing editor holds a POSIX FileChannel lock and watches for mtime changes.
+// A leftover file alone is not evidence of a running editor.
+bool ConfigPath::activateGui() {
+    int fd = open((getConfigDir() + "/editor.lock").c_str(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return false;
+    struct flock owner{};
+    owner.l_type = F_WRLCK;
+    owner.l_whence = SEEK_SET;
+    bool activated = fcntl(fd, F_GETLK, &owner) == 0 && owner.l_type != F_UNLCK &&
+                     futimens(fd, nullptr) == 0;
+    close(fd);
+    return activated;
 }
 
 void ConfigPath::ensureConfigDirExists() {

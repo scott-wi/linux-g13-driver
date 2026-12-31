@@ -24,7 +24,7 @@ final class WindowState {
     private final Path file;
     private final Properties state;
     private volatile Rectangle bounds;
-    private boolean closed;
+    private boolean closed = true;
 
     WindowState(Path file) {
         this.file = file;
@@ -79,7 +79,7 @@ final class WindowState {
                 Math.max(screen.y, Math.min(saved.y, screen.y + screen.height - height)), width, height);
     }
 
-    void show(JFrame frame) {
+    void prepare(JFrame frame, boolean visible) {
         var environment = GraphicsEnvironment.getLocalGraphicsEnvironment();
         List<Rectangle> screens = new ArrayList<>();
         for (var device : environment.getScreenDevices()) {
@@ -104,10 +104,16 @@ final class WindowState {
         Timer save = new Timer(250, event -> save(true));
         save.setRepeats(false);
         frame.addComponentListener(new ComponentAdapter() {
+            @Override public void componentShown(ComponentEvent event) {
+                synchronized (WindowState.this) {
+                    closed = false;
+                    save(true);
+                }
+            }
             @Override public void componentMoved(ComponentEvent event) { remember(); }
             @Override public void componentResized(ComponentEvent event) { remember(); }
             private void remember() {
-                if (frame.getExtendedState() != Frame.NORMAL) return;
+                if (!frame.isShowing() || frame.getExtendedState() != Frame.NORMAL) return;
                 bounds = frame.getBounds();
                 save.restart();
             }
@@ -118,8 +124,7 @@ final class WindowState {
                 save(false);
             }
         });
-        frame.setVisible(true);
-        save(true);
+        if (visible) frame.setVisible(true);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> save(true), "save-window-position"));
     }
 
