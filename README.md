@@ -132,7 +132,7 @@ systemctl --user restart g13
 
 ### Use the Config Tool
 
-After starting the driver, you will see a new icon in your system tray/taskbar. This allows you to open the config menu or quit the driver.
+Double-click the G13 tray icon to open the editor or bring its existing window to the front. Some desktops send the same action on a single click. If your desktop opens the tray menu, select **Configure G13**. The menu also includes **Quit Driver**.
 
 Alternatively, run it from the terminal:
 

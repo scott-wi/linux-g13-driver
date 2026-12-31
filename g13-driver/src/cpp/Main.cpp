@@ -6,13 +6,10 @@
 #include <string>
 #include <csignal>
 #include <cstdlib>
-#include <unistd.h>
 #include <thread>
 #include <mutex>
 #include <libusb-1.0/libusb.h>
 #include <iomanip>
-#include <libgen.h> 
-#include <sys/wait.h> 
 #include <syslog.h> 
 
 // Headers for the tray icon functionality
@@ -92,37 +89,78 @@ void device_management_thread_loop() {
 
 // --- Tray Icon and Main Application Logic ---
 static void launch_gui(bool restore) {
-    syslog(LOG_INFO, "Attempting to start GUI via global command: g13-gui");
-
-    pid_t pid = fork();
-
-    if (pid == -1) {
-        syslog(LOG_ERR, "Failed to fork process for GUI start.");
-    } 
-    else if (pid == 0) {
-        // CHILD PROCESS
-        setsid(); // Detach from parent
-
-        // Redirect stdout/stderr to avoid cluttering driver logs
-        // Using strict checking to silence compiler warnings
-        if (freopen("/dev/null", "w", stdout) == NULL) {}
-        if (freopen("/dev/null", "w", stderr) == NULL) {}
-
-        execlp("g13-gui", "g13-gui", restore ? "--restore" : nullptr, (char *)NULL);
-
-        // If we reach here, execlp failed (e.g. g13-gui not in PATH)
-        syslog(LOG_ERR, "Failed to execute 'g13-gui'. Is it installed in /usr/bin?");
-        _exit(1); 
-    } 
-    else {
-        // PARENT PROCESS
-        syslog(LOG_INFO, "GUI process started with PID: %d", pid);
+    char command[] = "g13-gui";
+    char restore_arg[] = "--restore";
+    char *args[] = {command, restore ? restore_arg : nullptr, nullptr};
+    GError *error = nullptr;
+    if (!g_spawn_async(nullptr, args, nullptr, G_SPAWN_SEARCH_PATH,
+                       nullptr, nullptr, nullptr, &error)) {
+        syslog(LOG_ERR, "Cannot launch g13-gui: %s", error->message);
+        g_error_free(error);
     }
 }
 
 static void show_gui(GtkMenuItem *, gpointer) {
+    // Some hosts send Activate for each half of a double-click.
+    static gint64 last_launch = 0;
+    gint interval = 0;
+    g_object_get(gtk_settings_get_default(), "gtk-double-click-time", &interval, nullptr);
+    gint64 now = g_get_monotonic_time();
+    if (last_launch && now - last_launch < interval * G_TIME_SPAN_MILLISECOND) return;
+    last_launch = now;
     launch_gui(false);
 }
+
+// AppIndicator exports the menu and SecondaryActivate, but omits the primary
+// StatusNotifierItem action. Handle it on the same session bus before dispatch.
+static GDBusMessage *tray_activation(GDBusConnection *bus, GDBusMessage *message,
+                                     gboolean incoming, gpointer) {
+    if (!incoming || g_dbus_message_get_message_type(message) != G_DBUS_MESSAGE_TYPE_METHOD_CALL ||
+        g_strcmp0(g_dbus_message_get_path(message), "/org/ayatana/NotificationItem/g13_driver") ||
+        g_strcmp0(g_dbus_message_get_interface(message), "org.kde.StatusNotifierItem") ||
+        g_strcmp0(g_dbus_message_get_member(message), "Activate") ||
+        g_strcmp0(g_dbus_message_get_signature(message), "ii")) {
+        return message;
+    }
+
+    // Filters run on the D-Bus worker thread.
+    g_idle_add([](gpointer) -> gboolean {
+        show_gui(nullptr, nullptr);
+        return G_SOURCE_REMOVE;
+    }, nullptr);
+    if (!(g_dbus_message_get_flags(message) & G_DBUS_MESSAGE_FLAGS_NO_REPLY_EXPECTED)) {
+        GDBusMessage *reply = g_dbus_message_new_method_reply(message);
+        g_dbus_connection_send_message(bus, reply, G_DBUS_SEND_MESSAGE_FLAGS_NONE, nullptr, nullptr);
+        g_object_unref(reply);
+    }
+    g_object_unref(message);
+    return nullptr;
+}
+
+// On legacy XEmbed panels AppIndicator normally opens the menu on the first
+// left press, which prevents a double-click from reaching the status icon.
+struct TrayIndicator { AppIndicator parent; };
+struct TrayIndicatorClass { AppIndicatorClass parent; };
+G_DEFINE_TYPE(TrayIndicator, tray_indicator, APP_INDICATOR_TYPE)
+
+static gboolean tray_button_press(GtkStatusIcon *, GdkEventButton *event, gpointer) {
+    if (event->button != GDK_BUTTON_PRIMARY) return FALSE;
+    if (event->type == GDK_2BUTTON_PRESS) show_gui(nullptr, nullptr);
+    return TRUE;
+}
+
+static GtkStatusIcon *tray_fallback(AppIndicator *self) {
+    auto *parent = APP_INDICATOR_CLASS(tray_indicator_parent_class);
+    GtkStatusIcon *icon = parent->fallback(self);
+    if (icon) g_signal_connect(icon, "button-press-event", G_CALLBACK(tray_button_press), nullptr);
+    return icon;
+}
+
+static void tray_indicator_class_init(TrayIndicatorClass *klass) {
+    APP_INDICATOR_CLASS(klass)->fallback = tray_fallback;
+}
+
+static void tray_indicator_init(TrayIndicator *) {}
 
 static void create_tray_icon() {
     GtkWidget *menu = gtk_menu_new();
@@ -136,10 +174,16 @@ static void create_tray_icon() {
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), quit_item);
     gtk_widget_show_all(menu);
 
-    indicator = app_indicator_new("g13-driver", "input-gaming", APP_INDICATOR_CATEGORY_APPLICATION_STATUS);
+    indicator = APP_INDICATOR(g_object_new(tray_indicator_get_type(), "id", "g13-driver",
+        "icon-name", "input-gaming", "category", "ApplicationStatus", nullptr));
+    GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+    if (bus) {
+        g_dbus_connection_add_filter(bus, tray_activation, nullptr, nullptr);
+        g_object_unref(bus);
+    }
     app_indicator_set_status(indicator, APP_INDICATOR_STATUS_ACTIVE);
     app_indicator_set_menu(indicator, GTK_MENU(menu));
-    app_indicator_set_icon(indicator, "input-gaming");
+    app_indicator_set_secondary_activate_target(indicator, gui_item);
 }
 
 void signal_handler(int signum) {
