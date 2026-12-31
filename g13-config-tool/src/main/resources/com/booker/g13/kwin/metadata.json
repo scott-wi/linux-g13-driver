@@ -1,0 +1,12 @@
+{
+  "KPlugin": {
+    "Id": "g13-foreground",
+    "Name": "G13 Foreground Reporter",
+    "Description": "Report the active application PID and lock state to the G13 driver",
+    "Version": "1.0",
+    "EnabledByDefault": false
+  },
+  "X-Plasma-API": "javascript",
+  "X-Plasma-MainScript": "code/main.js",
+  "KPackageStructure": "KWin/Script"
+}

@@ -114,6 +114,21 @@ public final class ProfileStore {
         } finally { Files.deleteIfExists(temp); }
     }
 
+    public boolean foregroundSelection() throws IOException {
+        Path setting = root.resolve("selection-mode");
+        if (!Files.exists(setting)) return false;
+        try (var reader = Files.newBufferedReader(setting)) { return "foreground".equals(reader.readLine()); }
+    }
+
+    public void setForegroundSelection(boolean foreground) throws IOException {
+        Files.createDirectories(root);
+        Path temp = Files.createTempFile(root, ".selection-mode-", ".tmp");
+        try {
+            Files.writeString(temp, foreground ? "foreground\n" : "running\n");
+            moveAtomically(temp, root.resolve("selection-mode"));
+        } finally { Files.deleteIfExists(temp); }
+    }
+
     public Profile create(String requestedName) throws IOException {
         String name = uniqueName(normalizeName(requestedName));
         Profile profile = new Profile(UUID.randomUUID().toString(), name, null, List.of());
