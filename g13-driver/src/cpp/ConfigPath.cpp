@@ -47,6 +47,15 @@ std::string ConfigPath::getConfigDir() {
     return baseDir + "/g13";
 }
 
+bool ConfigPath::shouldRestoreGui() {
+    std::ifstream state(getConfigDir() + "/window.properties");
+    std::string line;
+    while (std::getline(state, line)) {
+        if (line == "open=true") return true;
+    }
+    return false;
+}
+
 void ConfigPath::ensureConfigDirExists() {
     std::string path = getConfigDir();
     if (!dirExists(path)) {

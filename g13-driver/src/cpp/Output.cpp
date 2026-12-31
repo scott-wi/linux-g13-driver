@@ -25,15 +25,28 @@ int UInput::joystick_file = -1;
 std::mutex UInput::plock;
 
 namespace {
-bool pointer_button(int code) {
-    return code >= BTN_MOUSE && code <= BTN_TASK;
+// The daemon shares one virtual joystick across the physical G13 handlers.
+unsigned joystick_users = 0;
+
+const char* uinput_path() {
+    const char* dev_uinput_fname =
+            access("/dev/input/uinput", F_OK) == 0 ? "/dev/input/uinput" :
+            access("/dev/uinput", F_OK) == 0 ? "/dev/uinput" : 0;
+
+    if (!dev_uinput_fname) {
+        syslog(LOG_ERR, "Could not find an uinput device");
+        return nullptr;
+    }
+
+    if (access(dev_uinput_fname, W_OK) != 0) {
+        syslog(LOG_ERR, "%s doesn't grant write permissions", dev_uinput_fname);
+        return nullptr;
+    }
+    return dev_uinput_fname;
 }
 
-bool joystick_button(int code) {
-    return (code >= BTN_MISC && code <= BTN_9)
-        || (code >= BTN_JOYSTICK && code <= BTN_THUMBR)
-        || (code >= BTN_DPAD_UP && code <= BTN_DPAD_RIGHT)
-        || (code >= BTN_TRIGGER_HAPPY1 && code <= BTN_TRIGGER_HAPPY40);
+bool pointer_button(int code) {
+    return code >= BTN_MOUSE && code <= BTN_TASK;
 }
 
 bool any_button(int code) {
@@ -56,6 +69,21 @@ bool finish_device(int file, uinput_user_dev& device, const char* name) {
     if (ioctl(file, UI_DEV_CREATE) == 0) return true;
     syslog(LOG_ERR, "Could not create %s: %s", name, strerror(errno));
     return false;
+}
+
+bool configure_joystick(int file) {
+    uinput_user_dev joystick{};
+    snprintf(joystick.name, UINPUT_MAX_NAME_SIZE, "%s", "G13 Joystick");
+    joystick.id = {BUS_USB, G13_VENDOR_ID, G13_PRODUCT_ID, 1};
+    joystick.absmin[ABS_X] = joystick.absmin[ABS_Y] = 0;
+    joystick.absmax[ABS_X] = joystick.absmax[ABS_Y] = 0xff;
+    if (!set_capability(file, UI_SET_EVBIT, EV_KEY, joystick.name)
+            || !set_capability(file, UI_SET_EVBIT, EV_ABS, joystick.name)
+            || !set_capability(file, UI_SET_ABSBIT, ABS_X, joystick.name)
+            || !set_capability(file, UI_SET_ABSBIT, ABS_Y, joystick.name)) return false;
+    for (int code = 1; code <= KEY_MAX; ++code)
+        if (UInput::joystick_button(code) && !set_capability(file, UI_SET_KEYBIT, code, joystick.name)) return false;
+    return finish_device(file, joystick, joystick.name);
 }
 
 void close_device(int& file) {
@@ -127,30 +155,18 @@ void UInput::close_uinput() {
     close_device(keyboard_file);
     close_device(pointer_file);
     close_device(joystick_file);
+    joystick_users = 0;
 }
 
 /**
  * @brief Creates and configures the virtual uinput device.
  */
 bool UInput::create_uinput() {
-	const char* dev_uinput_fname =
-			access("/dev/input/uinput", F_OK) == 0 ? "/dev/input/uinput" :
-			access("/dev/uinput", F_OK) == 0 ? "/dev/uinput" : 0;
-
-	if (!dev_uinput_fname) {
-		syslog(LOG_ERR, "Could not find an uinput device");
-		return false;
-	}
-
-	if (access(dev_uinput_fname, W_OK) != 0) {
-		syslog(LOG_ERR, "%s doesn't grant write permissions", dev_uinput_fname);
-		return false;
-	}
-
+    const char* dev_uinput_fname = uinput_path();
+    if (!dev_uinput_fname) return false;
     keyboard_file = open(dev_uinput_fname, O_WRONLY);
     pointer_file = open(dev_uinput_fname, O_WRONLY);
-    joystick_file = open(dev_uinput_fname, O_WRONLY);
-    if (keyboard_file < 0 || pointer_file < 0 || joystick_file < 0) {
+    if (keyboard_file < 0 || pointer_file < 0) {
         syslog(LOG_ERR, "Could not open uinput: %s", strerror(errno));
         close_uinput();
         return false;
@@ -177,18 +193,31 @@ bool UInput::create_uinput() {
     for (int code = BTN_MOUSE; code <= BTN_TASK; ++code)
         if (!set_capability(pointer_file, UI_SET_KEYBIT, code, pointer.name)) { close_uinput(); return false; }
     if (!finish_device(pointer_file, pointer, pointer.name)) { close_uinput(); return false; }
-
-    uinput_user_dev joystick{};
-    snprintf(joystick.name, UINPUT_MAX_NAME_SIZE, "%s", "G13 Joystick");
-    joystick.id = {BUS_USB, G13_VENDOR_ID, G13_PRODUCT_ID, 1};
-    joystick.absmin[ABS_X] = joystick.absmin[ABS_Y] = 0;
-    joystick.absmax[ABS_X] = joystick.absmax[ABS_Y] = 0xff;
-    if (!set_capability(joystick_file, UI_SET_EVBIT, EV_KEY, joystick.name)
-            || !set_capability(joystick_file, UI_SET_EVBIT, EV_ABS, joystick.name)
-            || !set_capability(joystick_file, UI_SET_ABSBIT, ABS_X, joystick.name)
-            || !set_capability(joystick_file, UI_SET_ABSBIT, ABS_Y, joystick.name)) { close_uinput(); return false; }
-    for (int code = 1; code <= KEY_MAX; ++code)
-        if (joystick_button(code) && !set_capability(joystick_file, UI_SET_KEYBIT, code, joystick.name)) { close_uinput(); return false; }
-    if (!finish_device(joystick_file, joystick, joystick.name)) { close_uinput(); return false; }
     return true;
+}
+
+bool UInput::acquire_joystick() {
+    const std::lock_guard<std::mutex> lock(plock);
+    if (joystick_users == 0) {
+        const char* path = uinput_path();
+        if (!path) return false;
+        int file = open(path, O_WRONLY | O_CLOEXEC);
+        if (file < 0) {
+            syslog(LOG_ERR, "Could not open G13 Joystick: %s", strerror(errno));
+            return false;
+        }
+        if (!configure_joystick(file)) {
+            close(file);
+            return false;
+        }
+        joystick_file = file;
+    }
+    ++joystick_users;
+    return true;
+}
+
+void UInput::release_joystick() {
+    const std::lock_guard<std::mutex> lock(plock);
+    if (joystick_users == 0) return;
+    if (--joystick_users == 0) close_device(joystick_file);
 }

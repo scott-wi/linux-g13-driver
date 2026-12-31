@@ -24,7 +24,8 @@ private:
     int                   loaded;        
     volatile int          keepGoing;     
 
-    stick_mode_t          stick_mode;    
+    stick_mode_t          stick_mode;
+    bool joystick_acquired = false;
     int                   stick_keys[4];   
     int                   bindings;      
     int                   bank_targets[G13_NUM_KEYS];
@@ -52,7 +53,8 @@ private:
     void parse_bindings_from_stream(std::istream& stream);
     int  read();
     void parse_joystick(unsigned char *buf);
-    void center_joystick();
+    bool needs_joystick() const;
+    void update_joystick(bool needed);
     void handle_key_state(int key, int pressed);
     void parse_key(int key, unsigned char *byte);
     void parse_keys(unsigned char *buf);

@@ -72,7 +72,7 @@ public class G13 extends JPanel {
 		if (!loadConfiguration()) throw new IllegalStateException("Cannot load G13 configuration");
 
 		// Set the initial bindings to the first profile (M1).
-		keybindPanel.setBindings(0, keyBindings[0]);
+		keybindPanel.setBindings(0, keyBindings);
 
 		g13Label.addListener(new ImageMapListener() {
 			@Override
@@ -91,6 +91,7 @@ public class G13 extends JPanel {
 			}
 		});
 
+        keybindPanel.enableCommandDrag(g13Label);
         keybindPanel.addPropertyChangeListener("bindingsSaved", event -> refreshBindingLabels());
         profileSidebar = new ProfileSidebar(profileStore, new ProfileSidebar.Listener() {
             @Override public void selected(ProfileStore.Profile profile) {
@@ -403,7 +404,7 @@ public class G13 extends JPanel {
 		layoutSelector.setSelectedIndex(bindingNum);
 		changingLayout = false;
 		keybindPanel.setSelectedKey(null); // Deselect any key.
-		keybindPanel.setBindings(bindingNum, keyBindings[bindingNum]);
+		keybindPanel.setBindings(bindingNum, keyBindings);
 
         refreshBindingLabels();
     }
@@ -423,7 +424,7 @@ public class G13 extends JPanel {
 			k.setMappedValue("Unassigned");
 			k.setRepeats("N/A");
 			if (i >= 36 && i <= 39 && "absolute".equals(keyBindings[bindingNum].getProperty("stick"))) {
-				k.setMappedValue("Analog joystick");
+				k.setMappedValue("Analog joystick", CommandChip.forAction("joystick"));
 				continue;
 			}
 
@@ -437,19 +438,21 @@ public class G13 extends JPanel {
 
 				try {
 					if ("q".equals(type)) {
-                        k.setMappedValue(keybindPanel.commandName(parts[1]));
+                        Properties command = keybindPanel.commandById(parts[1]);
+                        String name = command == null ? "Missing command" : command.getProperty("name", "Unnamed command");
+                        k.setMappedValue(name, CommandChip.forCommand(command));
                     } else if ("p".equals(type)) { // Passthrough key
 						if (parts.length >= 3) {
 							int keycode = Integer.parseInt(parts[2]);
-							k.setMappedValue(JavaToLinuxKeymapping.cKeyCodeToString(keycode));
+							k.setMappedValue(JavaToLinuxKeymapping.cKeyCodeToString(keycode), CommandChip.forAction(val));
 						}
 					} else if ("c".equals(type)) {
                         k.setMappedValue("Chord: " + java.util.Arrays.stream(parts).skip(1)
                             .map(Integer::parseInt).map(JavaToLinuxKeymapping::cKeyCodeToString)
-                            .collect(java.util.stream.Collectors.joining(" + ")));
+                            .collect(java.util.stream.Collectors.joining(" + ")), CommandChip.forAction(val));
 					} else if ("b".equals(type)) {
 						int bank = Integer.parseInt(parts[1]);
-						if (bank >= 0 && bank < 3) k.setMappedValue("Switch layout: M" + (bank + 1));
+						if (bank >= 0 && bank < 3) k.setMappedValue("M" + (bank + 1), CommandChip.forAction(val));
 					}
 				} catch (NumberFormatException e) {
 					// Handle cases where the number in the property is malformed.
@@ -463,9 +466,11 @@ public class G13 extends JPanel {
 
 	/**
 	 * The main entry point for the application.
-	 * @param args Command line arguments (not used).
+	 * @param args The desktop menu passes --desktop. The driver passes --restore on startup.
 	 */
 	public static void main(String[] args) {
+        WindowState window = new WindowState(Configs.getRootDir().resolve("window.properties"));
+        if (args.length == 1 && "--restore".equals(args[0]) && !window.shouldRestore()) return;
 		// Ensure all UI operations are performed on the Event Dispatch Thread (EDT).
         SwingUtilities.invokeLater(() -> {
             UiTheme.initialize();
@@ -480,8 +485,19 @@ public class G13 extends JPanel {
             frame.pack(); // Size the frame to fit its contents.
             frame.setMinimumSize(new Dimension(Math.max(1100, g13.getMinimumSize().width
                     + frame.getInsets().left + frame.getInsets().right), 720));
-            frame.setLocationRelativeTo(null); // Center the frame on the screen.
-            frame.setVisible(true);
+            window.show(frame);
+            // Publish the visible editor first so the starting driver cannot restore a second one.
+            if (args.length == 1 && "--desktop".equals(args[0])) {
+                try {
+                    // Starting an already active systemd unit is a no-op.
+                    new ProcessBuilder("systemctl", "--user", "start", "g13.service").inheritIO().start()
+                            .onExit().thenAccept(process -> {
+                                if (process.exitValue() != 0) System.err.println("Could not start the G13 user service.");
+                            });
+                } catch (IOException error) {
+                    System.err.println("Cannot start the G13 user service: " + error.getMessage());
+                }
+            }
         });
 	}
 }

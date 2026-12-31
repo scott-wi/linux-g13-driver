@@ -1,11 +1,14 @@
 package com.booker.g13;
 
 import java.awt.*;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.NoninvertibleTransformException;
 import java.awt.geom.Point2D;
+import java.awt.geom.RoundRectangle2D;
+import java.beans.PropertyChangeListener;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -19,8 +22,14 @@ public class ImageMap extends JComponent {
     private static final long serialVersionUID = 1L;
     public static final ImageIcon G13_KEYPAD = ImageIconHelper.loadEmbeddedImage("/com/booker/g13/images/g13.gif");
     private final List<ImageMapListener> listeners = new ArrayList<>();
+    private static final int MIN_LABEL_SIZE = 8;
+    private final Set<Integer> heldShifts = new HashSet<>();
+    private final KeyEventDispatcher shiftPreview = this::handleShift;
+    private final PropertyChangeListener windowChanged = event -> clearShift();
+    private final Map<Key, Rectangle> labelAreas = new HashMap<>();
     private Key selected;
     private Key mouseover;
+    private Point dropBadge;
     private boolean focusKeys;
     private static final Color HARDWARE_FILL = new Color(255, 211, 65, 80);
     private Set<Integer> hardwareHighlights = Set.of();
@@ -49,32 +58,56 @@ public class ImageMap extends JComponent {
 
     boolean hardwareHighlighted(int key) { return hardwareHighlights.contains(key); }
 
+    @Override public void addNotify() {
+        super.addNotify();
+        KeyboardFocusManager manager = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+        manager.addKeyEventDispatcher(shiftPreview);
+        manager.addPropertyChangeListener("focusedWindow", windowChanged);
+    }
+
+    @Override public void removeNotify() {
+        KeyboardFocusManager manager = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+        manager.removeKeyEventDispatcher(shiftPreview);
+        manager.removePropertyChangeListener("focusedWindow", windowChanged);
+        clearShift();
+        super.removeNotify();
+    }
+
+    // Observe either Shift across the editor without consuming text or shortcut input.
+    boolean handleShift(KeyEvent event) {
+        if (event.getKeyCode() != KeyEvent.VK_SHIFT) return false;
+        boolean wasEmpty = heldShifts.isEmpty();
+        if (event.getID() == KeyEvent.KEY_PRESSED && event.getComponent() != null
+                && SwingUtilities.getWindowAncestor(event.getComponent()) == SwingUtilities.getWindowAncestor(this)) {
+            heldShifts.add(event.getKeyLocation());
+        } else if (event.getID() == KeyEvent.KEY_RELEASED) {
+            heldShifts.remove(event.getKeyLocation());
+        }
+        if (wasEmpty != heldShifts.isEmpty()) repaint();
+        return false;
+    }
+
+    private void clearShift() {
+        if (heldShifts.isEmpty()) return;
+        heldShifts.clear();
+        repaint();
+    }
+
     public ImageMap() {
         setPreferredSize(new Dimension(G13_KEYPAD.getIconWidth(), G13_KEYPAD.getIconHeight()));
         setMinimumSize(new Dimension(320, 460));
         setToolTipText(" ");
         MouseAdapter mouse = new MouseAdapter() {
             @Override public void mouseMoved(MouseEvent event) {
-                Key next = keyAt(event.getPoint());
-                if (next == mouseover) return;
-                mouseover = next;
-                repaint();
-                fireMouseover();
+                setHoverKey(keyAt(event.getPoint()));
             }
 
             @Override public void mouseExited(MouseEvent event) {
-                if (mouseover == null) return;
-                mouseover = null;
-                repaint();
-                fireMouseover();
+                setHoverKey(null);
             }
 
             @Override public void mouseClicked(MouseEvent event) {
-                Key next = keyAt(event.getPoint());
-                if (next == selected) return;
-                selected = next;
-                repaint();
-                fireSelected();
+                selectKey(keyAt(event.getPoint()));
             }
         };
         addMouseListener(mouse);
@@ -87,6 +120,26 @@ public class ImageMap extends JComponent {
 
     public void removeListener(ImageMapListener listener) {
         synchronized (listeners) { listeners.remove(listener); }
+    }
+
+    void selectKey(Key next) {
+        if (selected == next) return;
+        selected = next;
+        repaint();
+        fireSelected();
+    }
+
+    void showDropTarget(Key key, Point point) {
+        setHoverKey(key);
+        dropBadge = key == null ? null : point;
+        repaint();
+    }
+
+    private void setHoverKey(Key next) {
+        if (mouseover == next) return;
+        mouseover = next;
+        repaint();
+        fireMouseover();
     }
 
     private void fireSelected() {
@@ -192,10 +245,29 @@ public class ImageMap extends JComponent {
                         : new Color(outline.getRed(), outline.getGreen(), outline.getBlue(), 150));
                 g.draw(key.getShape());
             }
+            if (dropBadge != null) paintDropBadge((Graphics2D) graphics);
         } finally {
             g.dispose();
         }
     }
+
+    // Draw next to the pointer in component pixels so the badge stays legible at any zoom.
+    private void paintDropBadge(Graphics2D graphics) {
+        Graphics2D badge = (Graphics2D) graphics.create();
+        try {
+            badge.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int x = dropBadge.x + (dropBadge.x + 34 <= getWidth() ? 22 : -22);
+            int y = dropBadge.y + (dropBadge.y + 34 <= getHeight() ? 22 : -22);
+            badge.setColor(new Color(11, 21, 31));
+            badge.fillOval(x - 12, y - 12, 24, 24);
+            badge.setColor(new Color(42, 217, 154));
+            badge.fillOval(x - 10, y - 10, 20, 20);
+            badge.setColor(new Color(11, 21, 31));
+            badge.fillRect(x - 6, y - 1, 13, 3);
+            badge.fillRect(x - 1, y - 6, 3, 13);
+        } finally { badge.dispose(); }
+    }
+
     static String keyName(Key key) {
         int code = key.getG13KeyCode();
         if (code < 22) return "G" + (code + 1);
@@ -218,17 +290,57 @@ public class ImageMap extends JComponent {
     static String bindingLabel(Key key) {
         String value = key.getMappedValue();
         if ("Unassigned".equals(value)) return "—";
-        return value.replaceAll("\\s+", " ").strip();
+        return CommandChip.compactLabel(value.replaceAll("\\s+", " ").strip());
     }
 
-    static String elide(String text, FontMetrics metrics, int width) {
-        if (metrics.stringWidth(text) <= width) return text;
-        String ellipsis = "…";
-        if (metrics.stringWidth(ellipsis) > width) return "";
-        int end = text.length();
-        while (end > 0 && metrics.stringWidth(text.substring(0, end) + ellipsis) > width)
-            end = text.offsetByCodePoints(end, -1);
-        return text.substring(0, end) + ellipsis;
+    static Font fitFont(Graphics2D g, Font font, String text, int width, float minimum) {
+        double needed = font.getStringBounds(text, g.getFontRenderContext()).getWidth();
+        if (needed <= width || font.getSize2D() <= minimum) return font;
+        float size = Math.max(minimum, (float) (font.getSize2D() * width / needed));
+        Font fitted = font.deriveFont(size);
+        // Integer glyph advances can round up on some displays.
+        while (size > minimum && g.getFontMetrics(fitted).stringWidth(text) > width) {
+            size = Math.max(minimum, size - 0.5f);
+            fitted = font.deriveFont(size);
+        }
+        return fitted;
+    }
+
+    static void drawLabel(Graphics2D g, String text, Font font, Rectangle area, float minimum, CommandChip chip) {
+        if (g.getFontMetrics(font).getHeight() > area.height) {
+            font = font.deriveFont(Math.max(minimum, font.getSize2D() * area.height / g.getFontMetrics(font).getHeight()));
+        }
+        int padding = chip == null ? 2 : 3;
+        int width = area.width - 2 * padding;
+        if (width <= 0) return;
+        Font fitted = fitFont(g, font, text, width, minimum);
+        FontMetrics metrics = g.getFontMetrics(fitted);
+        int textWidth = metrics.stringWidth(text);
+        if (chip != null) {
+            double chipWidth = Math.min(area.width, Math.max(area.height + 2, textWidth + 2 * padding));
+            double radius = area.height * 0.56;
+            g.setColor(chip.background());
+            g.fill(new RoundRectangle2D.Double(area.getCenterX() - chipWidth / 2, area.y,
+                    chipWidth, area.height, radius, radius));
+            g.setColor(chip.foreground());
+        }
+        // Keep the start readable when the minimum font size still overflows.
+        g.clipRect(area.x + padding, area.y, width, area.height);
+        g.setFont(fitted);
+        int x = area.x + padding + Math.max(0, (width - textWidth) / 2);
+        int baseline = area.y + (area.height - metrics.getHeight()) / 2 + metrics.getAscent();
+        g.drawString(text, x, baseline);
+    }
+
+    CommandChip previewChip(Key key) {
+        return heldShifts.isEmpty() ? null : key.chip();
+    }
+
+    static Shape labelShape(Key key) {
+        // Lay out Thumb 1 along its long axis. The image and hit polygon stay upright.
+        return key.getG13KeyCode() == 33
+                ? AffineTransform.getQuadrantRotateInstance(1).createTransformedShape(key.getShape())
+                : key.getShape();
     }
 
     // Find a text rectangle wholly inside the polygon, including slanted edge keys.
@@ -251,46 +363,53 @@ public class ImageMap extends JComponent {
         // The focused view spends extra space on longer names rather than oversized type.
         double size = focusKeys ? Math.max(9 / scale, Math.min(9, 18 / scale)) : Math.max(9, 9 / scale);
         Font font = new Font(Font.SANS_SERIF, Font.BOLD, 9).deriveFont((float) size);
+        float minimum = (float) (MIN_LABEL_SIZE / scale);
+        Font headerFont = font.deriveFont(Font.PLAIN, Math.max(minimum, font.getSize2D() * 0.78f));
         for (Key key : Key.getAllMasks()) {
             Graphics2D g = (Graphics2D) graphics.create();
             try {
-                g.setFont(font);
+                Shape shape = labelShape(key);
+                if (key.getG13KeyCode() == 33) g.rotate(-Math.PI / 2);
                 g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-                FontMetrics metrics = g.getFontMetrics();
-                int lineHeight = metrics.getHeight();
-                Font headerFont = font.deriveFont(Font.PLAIN, font.getSize2D() * 0.78f);
-                FontMetrics headerMetrics = g.getFontMetrics(headerFont);
-                int headerHeight = headerMetrics.getHeight();
-                boolean twoLines = key.getShape().getBounds().height >= lineHeight + headerHeight + 4;
-                Rectangle area = labelBounds(key.getShape(), lineHeight + (twoLines ? headerHeight : 0));
-                String label = elide(bindingLabel(key), metrics, area.width - 4);
-                if (label.isEmpty() || "…".equals(label)) continue; // Tiny controls retain their full hover description.
-                g.clip(key.getShape());
+                int lineHeight = g.getFontMetrics(font).getHeight();
+                int headerHeight = g.getFontMetrics(headerFont).getHeight();
+                boolean twoLines = shape.getBounds().height >= lineHeight + headerHeight + 4;
+                if (!twoLines) lineHeight = Math.min(lineHeight, shape.getBounds().height - 4);
+                if (lineHeight < g.getFontMetrics(font.deriveFont(minimum)).getHeight()) continue;
+                int height = lineHeight + (twoLines ? headerHeight : 0);
+                Rectangle area = labelAreas.get(key);
+                if (area == null || area.height != height) {
+                    area = labelBounds(shape, height);
+                    labelAreas.put(key, area);
+                }
+                if (area.width <= 4) continue;
+                CommandChip chip = previewChip(key);
+                String label = chip == null ? bindingLabel(key) : chip.text();
+                if (label.isEmpty()) continue;
+                g.clip(shape);
                 g.setColor(new Color(12, 18, 27));
-                g.fill(key.getShape());
+                g.fill(shape);
                 // Retain visible selection/hover feedback beneath the high-contrast text.
                 if (key == selected || key == mouseover) {
                     g.setColor(key == selected ? UiTheme.selectedFill() : UiTheme.hoverFill());
-                    g.fill(key.getShape());
+                    g.fill(shape);
                 }
                 if (hardwareHighlighted(key.getG13KeyCode())) {
                     g.setColor(HARDWARE_FILL);
-                    g.fill(key.getShape());
+                    g.fill(shape);
                 }
-                int baseline = area.y + metrics.getAscent();
                 if (twoLines) {
                     g.setColor(new Color(167, 190, 215));
-                    g.setFont(headerFont);
-                    String name = elide(keyName(key), headerMetrics, area.width - 4);
-                    g.drawString(name, area.x + (area.width - headerMetrics.stringWidth(name)) / 2,
-                            area.y + headerMetrics.getAscent());
-                    g.setFont(font);
-                    baseline += headerHeight;
+                    Graphics2D header = (Graphics2D) g.create();
+                    try {
+                        drawLabel(header, keyName(key), headerFont,
+                                new Rectangle(area.x, area.y, area.width, headerHeight), minimum, null);
+                    } finally { header.dispose(); }
+                    area = new Rectangle(area.x, area.y + headerHeight, area.width, lineHeight);
                 }
                 g.setColor(Color.WHITE);
-                g.drawString(label, area.x + (area.width - metrics.stringWidth(label)) / 2, baseline);
+                drawLabel(g, label, font, area, minimum, chip);
             } finally { g.dispose(); }
         }
     }
-
 }

@@ -103,6 +103,7 @@ public class Key {
 	// --- Instance Properties ---
 	private final Shape shape; // The polygon shape of the key for UI interaction.
 	private final int g13KeyCode; // The unique identifier for this key.
+	private CommandChip chip;
 	private String mappedValue = "Unknown"; // The human-readable value this key is mapped to.
 	private String repeats = "Unknown"; // A string indicating if the key's macro repeats ("Yes", "No", "N/A").
 	
@@ -127,6 +128,13 @@ public class Key {
 	public String getMappedValue() { return mappedValue; }
 	public String getRepeats() { return repeats; }
 
-	public void setMappedValue(String mappedValue) { this.mappedValue = mappedValue; }
+	public void setMappedValue(String mappedValue) { setMappedValue(mappedValue, null); }
+	CommandChip chip() { return chip; }
+
+	void setMappedValue(String value, CommandChip chip) {
+		this.mappedValue = value;
+		this.chip = chip;
+	}
+
 	public void setRepeats(String repeats) { this.repeats = repeats; }
 }

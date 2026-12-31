@@ -6,30 +6,38 @@ import javax.swing.*;
 
 /** Keys that can be absent from a keyboard or intercepted by the desktop. */
 final class SpecialKeyPanel extends JPanel {
+    static final String OTHER_KEYS = "Other keyboard keys";
     final JComboBox<String> category = new JComboBox<>();
     final JComboBox<JavaToLinuxKeymapping.KeyMapping> key = new JComboBox<>();
-    private final Map<String, java.util.List<JavaToLinuxKeymapping.KeyMapping>> groups = new LinkedHashMap<>();
+    private final Map<String, java.util.List<JavaToLinuxKeymapping.KeyMapping>> groups = keyGroups();
 
-    SpecialKeyPanel(String action) {
-        super(new BorderLayout(8, 8));
-        for (String group : new String[]{"Media", "Function keys (F1–F24)", "Navigation", "System and applications", "Other keyboard keys"})
+    static Map<String, java.util.List<JavaToLinuxKeymapping.KeyMapping>> keyGroups() {
+        Map<String, java.util.List<JavaToLinuxKeymapping.KeyMapping>> groups = new LinkedHashMap<>();
+        for (String group : new String[]{"Media", "Function keys (F1–F24)", "Navigation", "System and applications", OTHER_KEYS})
             groups.put(group, new ArrayList<>());
         for (var mapping : JavaToLinuxKeymapping.mappings()) {
-            if (mapping.linuxCode() >= 272 && mapping.linuxCode() <= 279) continue;
+            if (mapping.isMouseButton()) continue;
             String name = mapping.name();
             String group = name.startsWith("Media —") ? "Media" : name.matches("F\\d+") ? "Function keys (F1–F24)"
                 : Set.of(99, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 119).contains(mapping.linuxCode()) ? "Navigation"
-                : name.contains(" —") ? "System and applications" : "Other keyboard keys";
+                : name.contains(" —") ? "System and applications" : OTHER_KEYS;
             groups.get(group).add(mapping);
         }
+        return groups;
+    }
+
+    SpecialKeyPanel(String action) {
+        super(new BorderLayout(8, 8));
+        EditorStyle.field(category);
+        EditorStyle.field(key);
         int code = -1;
         if (action.startsWith("p,k.")) try { code = Integer.parseInt(action.substring(4)); } catch (NumberFormatException ignored) {}
         String selectedGroup = "Media";
         for (var group : groups.entrySet()) for (var mapping : group.getValue())
             if (mapping.linuxCode() == code) selectedGroup = group.getKey();
         if (code > 0 && !JavaToLinuxKeymapping.C_CODE_TO_DATA.containsKey(code)) {
-            groups.get("Other keyboard keys").add(new JavaToLinuxKeymapping.KeyMapping("Linux key " + code, code, -1));
-            selectedGroup = "Other keyboard keys";
+            groups.get(OTHER_KEYS).add(new JavaToLinuxKeymapping.KeyMapping("Linux key " + code, code, -1));
+            selectedGroup = OTHER_KEYS;
         }
         groups.keySet().forEach(category::addItem);
         category.addActionListener(e -> refresh()); category.setSelectedItem(selectedGroup); refresh();

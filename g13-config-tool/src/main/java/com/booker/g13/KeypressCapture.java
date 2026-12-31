@@ -35,9 +35,13 @@ final class KeypressCapture extends JButton {
         setText(action.isEmpty() ? "Press a key or key combo…" : CommandStore.bindingName(action) + " — press to change");
     }
     String action() {
+        codes();
+        return action;
+    }
+    List<Integer> codes() {
         if (capturing && !held.isEmpty()) throw new IllegalArgumentException("Release all captured keys before saving.");
         if (action.isEmpty()) throw new IllegalArgumentException("Press the key or key combo you want first.");
-        Set<Integer> seen = new HashSet<>();
+        Set<Integer> seen = new LinkedHashSet<>();
         String[] codes = action.startsWith("c,") ? action.substring(2).split(",", -1) : new String[]{action.substring(4)};
         try {
             for (String token : codes) {
@@ -45,7 +49,7 @@ final class KeypressCapture extends JButton {
                 if (code < 1 || code > 767 || !seen.add(code)) throw new IllegalArgumentException();
             }
         } catch (IllegalArgumentException error) { throw new IllegalArgumentException("This binding contains duplicate or invalid keys. Capture a replacement."); }
-        return action;
+        return List.copyOf(seen);
     }
     static boolean isModifier(int code) {
         return code == 29 || code == 97 || code == 42 || code == 54 || code == 56 || code == 100 || code == 125 || code == 126;

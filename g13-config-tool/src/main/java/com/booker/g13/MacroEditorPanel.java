@@ -1,14 +1,24 @@
 package com.booker.g13;
 
 import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.FlowLayout;
+import com.booker.g13.EditorButton.Glyph;
 import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.GridLayout;
+import java.awt.GraphicsEnvironment;
+import java.awt.datatransfer.Transferable;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
-import java.awt.event.KeyListener;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.KeyAdapter;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.util.ArrayList;
 import java.util.Properties;
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
@@ -25,12 +35,14 @@ public class MacroEditorPanel extends JPanel {
     public void editDraft(Properties draft) {
         draftMode = true;
         setMacros(new Properties[]{draft});
-        macroSelectionBox.getParent().remove(macroSelectionBox);
-        nameText.getParent().getParent().remove(nameText.getParent());
+        remove(header);
+        add(macroType, BorderLayout.NORTH);
+        setBorder(null);
         saveTextButton.getParent().remove(saveTextButton);
     }
     public void commitDraft() {
         if (captureMode) throw new IllegalArgumentException("Stop recording before saving the command.");
+        if (!finishDelay()) throw new IllegalArgumentException("Enter a delay from 0 to 60000 ms.");
         Properties draft = (Properties) macroSelectionBox.getSelectedItem();
         if (isTextMacro()) {
             try { characterDelay.commitEdit(); }
@@ -50,27 +62,33 @@ public class MacroEditorPanel extends JPanel {
 
 	private static final long serialVersionUID = 1L;
 
-	// --- Icons for the macro step list ---
-	private static final ImageIcon UP_ICON = ImageIconHelper.loadEmbeddedImage("/com/booker/g13/images/up.png", 16, 16);
-	private static final ImageIcon DOWN_ICON = ImageIconHelper.loadEmbeddedImage("/com/booker/g13/images/down.png", 16, 16);
-	private static final ImageIcon DELAY_ICON = ImageIconHelper.loadEmbeddedImage("/com/booker/g13/images/pause.png", 16, 16);
+    private final JPanel header = new JPanel(new BorderLayout(0, 8));
 
 	// --- UI Components ---
 	private final JComboBox<Properties> macroSelectionBox = new JComboBox<>();
 	private final DefaultListModel<String> listModel = new DefaultListModel<>();
 	private final JList<String> macroList = new JList<>(listModel);
+    private final MacroStepCellRenderer stepRenderer = new MacroStepCellRenderer();
+    private final JTextField delayValue = new JTextField(6);
+    private static final String DELAY_ERROR = "Enter 0–60000 ms";
+    private final JLabel delayUnit = new JLabel("ms");
+    private final JPanel delayEditor = new JPanel(new BorderLayout(6, 0));
+    private int editingDelay = -1;
+    private int[] selectionBeforeInsert;
+
 	private final JTextField nameText = new JTextField();
-	private final JComboBox<String> macroType = new JComboBox<>(new String[]{"Keystrokes", "Text"});
+	final JComboBox<String> macroType = new JComboBox<>(new String[]{"Keystrokes", "Text"});
 	private final JTextArea textEditor = new JTextArea();
 	private final JSpinner characterDelay = new JSpinner(new SpinnerNumberModel(0, 0, 60000, 1));
 	private final JButton saveTextButton = new JButton("Save text");
 	private final JPanel editorCards = new JPanel(new CardLayout());
 	private final JPanel controlCards = new JPanel(new CardLayout());
-	private final JButton addDelayButton = new JButton("Add delay");
+	private final JButton addEventButton = new EditorButton("Add event…", Glyph.ADD);
+	private final JButton addDelayButton = EditorButton.tool(Glyph.DELAY, "Add delay");
 	private final JCheckBox captureDelays = new JCheckBox("Record delays", true);
-	private final JButton editButton = new JButton("Edit delay");
-	private final JButton deleteButton = new JButton("Delete step");
-	private final JButton recordButton = new JButton("Clear and record");
+	private final JButton editButton = EditorButton.tool(Glyph.EDIT, "Edit delay");
+	private final JButton deleteButton = EditorButton.tool(Glyph.DELETE, "Delete step");
+	private final JButton recordButton = new EditorButton("Clear and record", Glyph.RECORD);
 	
 	// --- State Variables ---
 	private volatile boolean loadingData = false; // Flag to prevent listeners firing during data load.
@@ -95,8 +113,7 @@ public class MacroEditorPanel extends JPanel {
      * Creates and arranges all UI components within the panel.
      */
     private void setupUI() {
-        final JPanel northPanel = new JPanel(new BorderLayout(0, 8));
-		northPanel.add(macroSelectionBox, BorderLayout.NORTH);
+		header.add(macroSelectionBox, BorderLayout.NORTH);
 
 		final JPanel metadata = new JPanel(new GridLayout(0, 1, 0, 8));
 		final JPanel namePanel = new JPanel(new BorderLayout(10, 0));
@@ -107,43 +124,53 @@ public class MacroEditorPanel extends JPanel {
 		typePanel.add(new JLabel("Macro type"), BorderLayout.WEST);
 		typePanel.add(macroType, BorderLayout.CENTER);
 		metadata.add(typePanel);
-		northPanel.add(metadata, BorderLayout.SOUTH);
+		header.add(metadata, BorderLayout.SOUTH);
 
-		add(northPanel, BorderLayout.NORTH);
-		editorCards.add(new JScrollPane(macroList), "keys");
-		textEditor.setLineWrap(true);
-		textEditor.setWrapStyleWord(true);
-		textEditor.setToolTipText("Text is typed as US-keyboard input; newline sends Enter");
-		editorCards.add(new JScrollPane(textEditor), "text");
-		add(editorCards, BorderLayout.CENTER);
+		add(header, BorderLayout.NORTH);
+		macroList.setFixedCellHeight(Math.max(30, macroList.getFontMetrics(macroList.getFont()).getHeight() + 10));
+        macroList.setVisibleRowCount(10);
+        editorCards.add(editorScroll(macroList), "keys");
+        textEditor.setLineWrap(true);
+        textEditor.setWrapStyleWord(true);
+        textEditor.setMargin(new java.awt.Insets(10, 12, 10, 12));
+        textEditor.setToolTipText("Text is typed as US-keyboard input; newline sends Enter");
+        editorCards.add(editorScroll(textEditor), "text");
 
-		final JPanel controls = new JPanel(new GridLayout(0, 1, 0, 8));
-		controls.setBorder(BorderFactory.createEmptyBorder(2, 0, 0, 0));
-		final JPanel tmp1 = new JPanel(new GridLayout(1, 2, 8, 0));
-		tmp1.add(captureDelays);
-		tmp1.add(addDelayButton);
-		controls.add(tmp1);
+        JPanel events = new JPanel(new FlowLayout(FlowLayout.LEADING, 2, 0));
+        events.add(addEventButton);
+        events.add(addDelayButton);
+        events.add(editButton);
+        events.add(deleteButton);
+        macroList.getAccessibleContext().setAccessibleName("Macro events");
+        editButton.setToolTipText("Edit selected delay (F2)");
+        deleteButton.setToolTipText("Delete selected steps (Delete)");
+        recordButton.setToolTipText("Clear all steps and start recording");
+        JPanel recording = new JPanel(new BorderLayout(8, 0));
+        recording.add(captureDelays, BorderLayout.WEST);
+        recording.add(recordButton, BorderLayout.EAST);
+        JPanel toolbar = new JPanel(new BorderLayout(8, 0));
+        toolbar.add(events, BorderLayout.WEST);
+        toolbar.add(recording, BorderLayout.EAST);
+        controlCards.add(toolbar, "keys");
 
-		final JPanel tmp2 = new JPanel(new GridLayout(1, 2, 8, 0));
-		tmp2.add(editButton);
-		tmp2.add(deleteButton);
-		controls.add(tmp2);
+        JPanel textControls = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 0));
+        textControls.add(new JLabel("Character delay (ms)"));
+        EditorStyle.field(characterDelay);
+        textControls.add(characterDelay);
+        textControls.add(saveTextButton);
+        controlCards.add(textControls, "text");
+        JPanel body = new JPanel(new BorderLayout(0, 8));
+        body.add(controlCards, BorderLayout.NORTH);
+        body.add(editorCards, BorderLayout.CENTER);
+        add(body, BorderLayout.CENTER);
+    }
 
-		// Disable focus traversal to capture all key events on the button itself.
-		recordButton.setFocusTraversalKeysEnabled(false);
-		controls.add(recordButton);
-
-		controlCards.add(controls, "keys");
-		final JPanel textControls = new JPanel(new BorderLayout());
-		final JPanel textControlRow = new JPanel(new BorderLayout(8, 0));
-		final JPanel delayPanel = new JPanel(new BorderLayout(8, 0));
-		delayPanel.add(new JLabel("Character delay (ms)"), BorderLayout.WEST);
-		delayPanel.add(characterDelay, BorderLayout.CENTER);
-		textControlRow.add(delayPanel, BorderLayout.CENTER);
-		textControlRow.add(saveTextButton, BorderLayout.EAST);
-		textControls.add(textControlRow, BorderLayout.NORTH);
-		controlCards.add(textControls, "text");
-		add(controlCards, BorderLayout.SOUTH);
+    private static JScrollPane editorScroll(JComponent editor) {
+        JScrollPane scroll = new JScrollPane(editor);
+        EditorStyle.verticalScroll(scroll);
+        scroll.setBorder(BorderFactory.createLineBorder(UIManager.getColor("Separator.foreground")));
+        scroll.getViewport().setBackground(editor.getBackground());
+        return scroll;
     }
 
     /**
@@ -152,24 +179,34 @@ public class MacroEditorPanel extends JPanel {
     private void attachListeners() {
         editButton.addActionListener(e -> edit());
         deleteButton.addActionListener(e -> delete());
+        addEventButton.addActionListener(e -> {
+            int afterStep = macroList.getMaxSelectionIndex() + 1;
+            insertSteps(MacroEventPanel.showDialog(this, afterStep));
+        });
         addDelayButton.addActionListener(e -> addDelay());
         recordButton.addActionListener(e -> startStopRecording());
 		saveTextButton.addActionListener(e -> saveTextMacro());
 		macroType.addActionListener(e -> changeMacroType());
 
         macroSelectionBox.addActionListener(e -> selectMacro());
-        macroList.setCellRenderer(new MacroStepCellRenderer());
+        macroList.setCellRenderer(stepRenderer);
+        macroList.setDropMode(DropMode.INSERT);
+        macroList.setTransferHandler(new StepTransferHandler());
+        setupDelayEditor();
+        macroList.registerKeyboardAction(e -> deleteButton.doClick(0), KeyStroke.getKeyStroke("DELETE"), WHEN_FOCUSED);
+        macroList.registerKeyboardAction(e -> editButton.doClick(0), KeyStroke.getKeyStroke("F2"), WHEN_FOCUSED);
 
-        // Add a listener for double-clicking list items to edit them.
         macroList.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(MouseEvent e) {
-                if (e.getClickCount() > 1) {
-                    edit();
-                }
+            @Override public void mouseClicked(MouseEvent e) {
+                if (!SwingUtilities.isLeftMouseButton(e) || !editButton.isEnabled() || e.isShiftDown() || e.isControlDown()) return;
+                int row = macroList.getSelectedIndex();
+                var bounds = macroList.getCellBounds(row, row);
+                if (bounds == null || !bounds.contains(e.getPoint())) return;
+                int x = e.getX() - bounds.x - stepRenderer.valueOffset();
+                if (e.getClickCount() == 2 || (x >= 0 && x < delayValue.getPreferredSize().width)) edit();
             }
         });
-        
+
         // Update button states based on list selection.
         macroList.getSelectionModel().addListSelectionListener(e -> {
             if (e.getValueIsAdjusting()) return;
@@ -194,47 +231,41 @@ public class MacroEditorPanel extends JPanel {
 			macroSelectionBox.repaint(); // Repaint to show the new name in the combo box.
 		});
 
-        // The master KeyListener for capturing macro events.
-        KeyListener keyListener = new KeyListener() {
-			@Override
-			public void keyPressed(KeyEvent event) {
-				if (!captureMode) return;
-                if (!recordedHeld.add(JavaToLinuxKeymapping.keyEventToCCode(event))) return;
-				// If recording delays, add a delay step before the key down event.
-				if (lastCapture != 0 && captureDelays.isSelected()) {
-					listModel.addElement("d." + (event.getWhen() - lastCapture));
-				}
-				lastCapture = event.getWhen();
-				listModel.addElement("kd." + JavaToLinuxKeymapping.keyEventToCCode(event));
+		recordButton.addKeyListener(new KeyAdapter() {
+			@Override public void keyPressed(KeyEvent event) { recordKey(event, true); }
+			@Override public void keyReleased(KeyEvent event) { recordKey(event, false); }
+			@Override public void keyTyped(KeyEvent event) {
+				if (captureMode) event.consume();
 			}
-
-			@Override
-			public void keyReleased(KeyEvent event) {
-				if (!captureMode) return;
-                if (!recordedHeld.remove(JavaToLinuxKeymapping.keyEventToCCode(event))) return;
-				// If recording delays, add a delay step before the key up event.
-				if (lastCapture != 0 && captureDelays.isSelected()) {
-					listModel.addElement("d." + (event.getWhen() - lastCapture));
-				}
-				lastCapture = event.getWhen();
-				listModel.addElement("ku." + JavaToLinuxKeymapping.keyEventToCCode(event));
+		});
+		recordButton.addFocusListener(new FocusAdapter() {
+			@Override public void focusLost(FocusEvent event) {
+				if (captureMode) startStopRecording();
 			}
-			@Override public void keyTyped(KeyEvent e) { /* Not used */ }
-        };
-
-        // Add the listener to all components to ensure it captures events globally within the panel.
-		final JComponent[] componentsToListen = { this, macroSelectionBox, macroList, nameText, addDelayButton, captureDelays, recordButton, editButton, deleteButton };
-		for (final JComponent c : componentsToListen) {
-			c.addKeyListener(keyListener);
-		}
+		});
     }
+
+	private void recordKey(KeyEvent event, boolean pressed) {
+		if (!captureMode) return;
+		// Keep Space and dialog shortcuts from activating controls during capture.
+		event.consume();
+		int code = JavaToLinuxKeymapping.keyEventToCCode(event);
+		if (code <= 0) return;
+		boolean changed = pressed ? recordedHeld.add(code) : recordedHeld.remove(code);
+		if (!changed) return;
+		if (lastCapture != 0 && captureDelays.isSelected()) {
+			listModel.addElement("d." + (event.getWhen() - lastCapture));
+		}
+		lastCapture = event.getWhen();
+		listModel.addElement((pressed ? "kd." : "ku.") + code);
+	}
 
     /**
      * Updates the enabled state of the 'Edit' and 'Delete' buttons
      * based on the current selection in the macro step list.
      */
     private void updateButtonStates() {
-        boolean canModify = canModifyMacro();
+        boolean canModify = canEditSteps();
         int[] selectedIndices = macroList.getSelectedIndices();
         boolean selectionExists = selectedIndices.length > 0;
 
@@ -258,13 +289,16 @@ public class MacroEditorPanel extends JPanel {
 		nameText.setEditable(editable);
 		macroType.setEnabled(editable);
 		macroList.setEnabled(enabled && !text);
+        if (!GraphicsEnvironment.isHeadless()) macroList.setDragEnabled(editable && !text);
+		addEventButton.setEnabled(editable && !text);
 		addDelayButton.setEnabled(editable && !text);
 		captureDelays.setEnabled(editable && !text);
 		textEditor.setEnabled(enabled && text);
 		textEditor.setEditable(editable && text);
 		characterDelay.setEnabled(editable && text);
 		saveTextButton.setEnabled(editable && text);
-		recordButton.setEnabled(editable && !text);
+		recordButton.setEnabled(captureMode || (editable && !text));
+		recordButton.setFocusTraversalKeysEnabled(!captureMode);
 		updateButtonStates();
     }
 
@@ -286,21 +320,25 @@ public class MacroEditorPanel extends JPanel {
 	 * Toggles the macro recording mode on and off.
 	 */
 	public void startStopRecording() {
+        if (!finishDelay()) return;
 		captureMode = !captureMode;
         // Disable most components during recording.
         setComponentStates(!captureMode && canModifyMacro());
 		
 		if (captureMode) {
 			recordButton.setText("Stop recording");
+            recordButton.setIcon(Glyph.STOP);
+            recordButton.setToolTipText("Stop recording");
 			listModel.removeAllElements(); // Clear the previous sequence.
 			lastCapture = 0;
             recordedHeld.clear();
-            nameText.setEnabled(false); // Prevent name changes during recording.
+			recordButton.requestFocusInWindow();
 		} else {
             for (int code : recordedHeld) listModel.addElement("ku." + code);
             recordedHeld.clear();
 			recordButton.setText("Clear and record");
-            nameText.setEnabled(canModifyMacro());
+            recordButton.setIcon(Glyph.RECORD);
+            recordButton.setToolTipText("Clear all steps and start recording");
 			saveCurrentMacro();
 		}
 	}
@@ -309,7 +347,7 @@ public class MacroEditorPanel extends JPanel {
 	 * Deletes the selected steps from the macro sequence list.
 	 */
 	public void delete() {
-        if (!canModifyMacro()) return;
+        if (!deleteButton.isEnabled() || !finishDelay()) return;
         int[] indices = macroList.getSelectedIndices();
         if (indices == null || indices.length == 0) return;
 
@@ -320,54 +358,178 @@ public class MacroEditorPanel extends JPanel {
 		saveCurrentMacro();
     }
 	
-	/**
-	 * Edits the value of a selected delay step in the macro sequence.
-	 */
-	public void edit() {
-		if (!canModifyMacro()) return;
-		int selectedIndex = macroList.getSelectedIndex();
-		if (selectedIndex == -1) return;
+    private boolean canEditSteps() {
+        return !loadingData && !captureMode && !isTextMacro() && canModifyMacro();
+    }
 
-		final String str = listModel.getElementAt(selectedIndex);
-		if (!str.startsWith("d.")) return; // Only 'delay' steps are editable.
+    /** Swing handles drag gestures, the insertion line and scrolling. Only the source list accepts its drag. */
+    private final class StepTransferHandler extends TransferHandler {
+        private boolean dragging;
 
-		try {
-            int currentDelay = Integer.parseInt(str.substring(2));
-            String newDelayStr = JOptionPane.showInputDialog(this, "Enter the delay in milliseconds", currentDelay);
-            if (newDelayStr == null) return; // User cancelled.
-
-            int newDelay = Integer.parseInt(newDelayStr);
-            listModel.set(selectedIndex, "d." + newDelay);
-			saveCurrentMacro();
-        } catch (NumberFormatException e) {
-            JOptionPane.showMessageDialog(this, "Invalid delay value: " + e.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
-        }
-	}
-	
-	/**
-	 * Adds a delay step to the macro sequence.
-	 */
-	public void addDelay() {
-        if (!canModifyMacro()) return;
-        int pos = macroList.getSelectedIndex();
-        if (pos == -1) {
-            pos = listModel.getSize(); // Add to the end if nothing is selected.
-        } else {
-            pos++; // Insert after the selected item.
+        StepTransferHandler() {
+            super("selectedValuesList");
         }
 
+        @Override public int getSourceActions(JComponent source) {
+            return canEditSteps() ? MOVE : NONE;
+        }
+
+        @Override public void exportAsDrag(JComponent source, InputEvent event, int action) {
+            if (!canEditSteps() || !finishDelay()) return;
+            dragging = true;
+            super.exportAsDrag(source, event, MOVE);
+        }
+
+        @Override public boolean canImport(TransferSupport drop) {
+            return dragging && drop.isDrop() && drop.getComponent() == macroList && canEditSteps()
+                    && drop.getDropLocation() instanceof JList.DropLocation location && location.isInsert();
+        }
+
+        @Override public boolean importData(TransferSupport drop) {
+            if (!canImport(drop)) return false;
+            return moveSteps(((JList.DropLocation) drop.getDropLocation()).getIndex());
+        }
+
+        @Override protected void exportDone(JComponent source, Transferable data, int action) {
+            dragging = false;
+        }
+    }
+
+    boolean moveSteps(int position) {
+        if (!canEditSteps() || position < 0 || position > listModel.size() || !finishDelay()) return false;
+        int[] rows = macroList.getSelectedIndices();
+        if (rows.length == 0) return false;
+
+        // The drop index is measured before removal. Each selected row above it shifts it up by one.
+        int target = position;
+        var steps = new ArrayList<String>(rows.length);
+        for (int row : rows) {
+            if (row < position) target--;
+            steps.add(listModel.get(row));
+        }
+        int last = target + rows.length - 1;
+        if (rows[0] == target && rows[rows.length - 1] == last) return false;
+
+        macroList.setValueIsAdjusting(true);
         try {
-            String newDelayStr = JOptionPane.showInputDialog(this, "Enter the delay in milliseconds", 100);
-            if (newDelayStr == null) return; // User cancelled.
-            
-            int newDelay = Integer.parseInt(newDelayStr);
-            listModel.insertElementAt("d." + newDelay, pos);
-			saveCurrentMacro();
-        } catch (NumberFormatException e) {
-            JOptionPane.showMessageDialog(this, "Invalid delay value: " + e.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+            for (int i = rows.length - 1; i >= 0; i--) listModel.remove(rows[i]);
+            listModel.addAll(target, steps);
+            macroList.setSelectionInterval(target, last);
+        } finally {
+            macroList.setValueIsAdjusting(false);
         }
+        macroList.ensureIndexIsVisible(target);
+        saveCurrentMacro();
+        return true;
+    }
+
+    private void setupDelayEditor() {
+        delayValue.getAccessibleContext().setAccessibleName("Delay in milliseconds");
+        delayValue.setFont(macroList.getFont().deriveFont(Font.BOLD));
+        delayValue.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(UiTheme.outline()),
+                BorderFactory.createEmptyBorder(3, 6, 3, 6)));
+        delayEditor.add(delayValue, BorderLayout.WEST);
+        delayEditor.add(delayUnit, BorderLayout.CENTER);
+        delayUnit.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 8));
+        delayEditor.setBackground(macroList.getSelectionBackground());
+        delayEditor.setVisible(false);
+        // The list owns the editor, so it scrolls with the selected row.
+        macroList.add(delayEditor, 0);
+        delayValue.addActionListener(event -> {
+            if (finishDelay()) macroList.requestFocusInWindow();
+        });
+        delayValue.registerKeyboardAction(event -> {
+            closeDelay(true);
+            macroList.requestFocusInWindow();
+        }, KeyStroke.getKeyStroke("ESCAPE"), WHEN_FOCUSED);
+        delayValue.setInputVerifier(new InputVerifier() {
+            @Override public boolean verify(JComponent input) { return delayMillis() >= 0; }
+            @Override public boolean shouldYieldFocus(JComponent input, JComponent target) {
+                return finishDelay();
+            }
+        });
+    }
+
+    public void edit() {
+        if (!editButton.isEnabled() || !finishDelay()) return;
+        beginDelay();
+    }
+
+    private void beginDelay() {
+        editingDelay = macroList.getSelectedIndex();
+        delayValue.setText(listModel.get(editingDelay).substring(2));
+        delayUnit.setText("ms");
+        delayUnit.setForeground(macroList.getSelectionForeground());
+        macroList.ensureIndexIsVisible(editingDelay);
+        var row = macroList.getCellBounds(editingDelay, editingDelay);
+        int offset = stepRenderer.valueOffset();
+        int height = delayEditor.getPreferredSize().height;
+        int width = delayValue.getPreferredSize().width + delayUnit.getFontMetrics(delayUnit.getFont()).stringWidth(DELAY_ERROR) + 20;
+        delayEditor.setBounds(row.x + offset, row.y + (row.height - height) / 2, width, height);
+        delayEditor.doLayout();
+        delayEditor.setVisible(true);
+        delayValue.selectAll();
+        SwingUtilities.invokeLater(() -> {
+            if (editingDelay >= 0) delayValue.requestFocusInWindow();
+        });
+    }
+
+    private int delayMillis() {
+        try {
+            int ms = Integer.parseInt(delayValue.getText().strip());
+            return ms >= 0 && ms <= 60000 ? ms : -1;
+        } catch (NumberFormatException invalid) {
+            return -1;
+        }
+    }
+
+    boolean finishDelay() {
+        if (editingDelay < 0) return true;
+        int ms = delayMillis();
+        if (ms < 0) {
+            delayUnit.setText(DELAY_ERROR);
+            delayValue.selectAll();
+            delayValue.requestFocusInWindow();
+            return false;
+        }
+        listModel.set(editingDelay, "d." + ms);
+        closeDelay(false);
+        saveCurrentMacro();
+        return true;
+    }
+
+    private void closeDelay(boolean cancel) {
+        int row = editingDelay;
+        editingDelay = -1;
+        delayEditor.setVisible(false);
+        if (cancel && selectionBeforeInsert != null) {
+            listModel.remove(row);
+            macroList.setSelectedIndices(selectionBeforeInsert);
+        }
+        selectionBeforeInsert = null;
+    }
+
+	void insertSteps(java.util.List<String> steps) {
+		if (steps.isEmpty() || !addEventButton.isEnabled() || !finishDelay()) return;
+		int selected = macroList.getMaxSelectionIndex();
+		int position = selected < 0 ? listModel.size() : selected + 1;
+		listModel.addAll(position, steps);
+		int last = position + steps.size() - 1;
+		macroList.setSelectedIndex(last);
+		macroList.ensureIndexIsVisible(last);
+		saveCurrentMacro();
 	}
-	
+
+    public void addDelay() {
+        if (!addDelayButton.isEnabled() || !finishDelay()) return;
+        int selected = macroList.getMaxSelectionIndex();
+        int index = selected < 0 ? listModel.size() : selected + 1;
+        selectionBeforeInsert = macroList.getSelectedIndices();
+        listModel.add(index, "d.100");
+        macroList.setSelectedIndex(index);
+        beginDelay();
+    }
+
 	/**
 	 * Populates the macro selection combo box.
 	 * @param macros An array of Properties, each representing a macro.
@@ -395,6 +557,7 @@ public class MacroEditorPanel extends JPanel {
 		if (loadingData || macroSelectionBox.getSelectedItem() == null) return;
         loadingData = true;
 
+        closeDelay(false);
 		listModel.clear();
 		
 		final Properties macro = (Properties)macroSelectionBox.getSelectedItem();
@@ -406,11 +569,7 @@ public class MacroEditorPanel extends JPanel {
 		catch (NumberFormatException error) { characterDelay.setValue(0); }
 		((CardLayout) editorCards.getLayout()).show(editorCards, text ? "text" : "keys");
 		((CardLayout) controlCards.getLayout()).show(controlCards, text ? "text" : "keys");
-        if (draftMode) {
-            for (java.awt.Component card : controlCards.getComponents()) if (card.isVisible())
-                controlCards.setPreferredSize(card.getPreferredSize());
-            revalidate();
-        }
+
 		
 		final String sequence = macro.getProperty("sequence", "");
 		if (!sequence.isEmpty()) {
@@ -502,53 +661,67 @@ public class MacroEditorPanel extends JPanel {
 		JOptionPane.showMessageDialog(this, "Could not save macro: " + error.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
 	}
     
-    /**
-     * A custom cell renderer for the JList that displays macro steps.
-     * It shows user-friendly text and icons for key down, key up, and delay actions.
-     */
-    private static class MacroStepCellRenderer extends DefaultListCellRenderer {
-        @Override
-        public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
-            super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+    private static final class MacroStepCellRenderer extends JPanel implements ListCellRenderer<String> {
+        private final JPanel prefix = new JPanel(new BorderLayout(16, 0));
+        private final JLabel number = new JLabel("", SwingConstants.RIGHT);
+        private final JLabel kind = new JLabel();
+        private final JLabel detail = new JLabel();
 
-            if (value instanceof String val) {
-                String[] parts = val.split("\\.");
-                if (parts.length == 2) {
-                    String type = parts[0];
-                    try {
-                        int code = Integer.parseInt(parts[1]);
-                        switch (type) {
-                            case "d": // Delay
-                                setText(String.format("%.3f seconds", code / 1000.0));
-                                setIcon(DELAY_ICON);
-                                break;
-                            case "kd": // Key Down
-                                setText(JavaToLinuxKeymapping.cKeyCodeToString(code));
-                                setIcon(DOWN_ICON);
-                                break;
-                            case "ku": // Key Up
-                                setText(JavaToLinuxKeymapping.cKeyCodeToString(code));
-                                setIcon(UP_ICON);
-                                break;
-                            case "wv":
-                                setText(code > 0 ? "Scroll up" : "Scroll down"); setIcon(null);
-                                break;
-                            case "wh":
-                                setText(code > 0 ? "Scroll right" : "Scroll left"); setIcon(null);
-                                break;
-                            default: // Unknown type
-                                setIcon(null);
-                        }
-                    } catch (NumberFormatException e) {
-                        setText(val); // Fallback to raw text if parsing fails.
-                        setIcon(null);
-                    }
-                } else {
-                    setText(val);
-                    setIcon(null);
+        MacroStepCellRenderer() {
+            super(new BorderLayout(14, 0));
+            prefix.setOpaque(false);
+            number.setPreferredSize(new Dimension(number.getFontMetrics(number.getFont()).stringWidth("00000") + 8, 22));
+            kind.setIconTextGap(8);
+            kind.setPreferredSize(new Dimension(kind.getFontMetrics(kind.getFont()).stringWidth("Release") + 40, 22));
+            prefix.add(number, BorderLayout.WEST);
+            prefix.add(kind, BorderLayout.CENTER);
+            add(prefix, BorderLayout.WEST);
+            add(detail, BorderLayout.CENTER);
+            detail.setFont(detail.getFont().deriveFont(Font.BOLD));
+        }
+
+        int valueOffset() {
+            return getInsets().left + prefix.getPreferredSize().width + ((BorderLayout)getLayout()).getHgap();
+        }
+
+        @Override public Component getListCellRendererComponent(JList<? extends String> list, String step,
+                int index, boolean selected, boolean focused) {
+            setBackground(selected ? list.getSelectionBackground() : list.getBackground());
+            Color foreground = selected ? list.getSelectionForeground() : list.getForeground();
+            number.setForeground(selected ? foreground : UiTheme.muted());
+            number.setText(String.valueOf(index + 1));
+            detail.setForeground(foreground);
+            kind.setForeground(selected ? foreground : UiTheme.accent());
+            setBorder(focused ? BorderFactory.createLineBorder(UiTheme.outline()) : BorderFactory.createEmptyBorder(1, 1, 1, 1));
+            try {
+                String[] parts = step.split("\\.", 2);
+                if (parts.length != 2) {
+                    event(null, "", step);
+                    return this;
                 }
+                int code = Integer.parseInt(parts[1]);
+                switch (parts[0]) {
+                    case "kd" -> event(Glyph.PRESS, "Press", JavaToLinuxKeymapping.cKeyCodeToString(code));
+                    case "ku" -> event(Glyph.RELEASE, "Release", JavaToLinuxKeymapping.cKeyCodeToString(code));
+                    case "d" -> {
+                        if (!selected) kind.setForeground(UiTheme.muted());
+                        event(Glyph.DELAY, "Delay", code + " ms");
+                    }
+                    case "wv" -> event(Glyph.SCROLL, "Scroll", code > 0 ? "Up" : "Down");
+                    case "wh" -> event(Glyph.SCROLL, "Scroll", code > 0 ? "Right" : "Left");
+                    default -> event(null, "", step);
+                }
+            } catch (NumberFormatException invalid) {
+                event(null, "", step);
             }
+            getAccessibleContext().setAccessibleName(number.getText() + " " + kind.getText() + " " + detail.getText());
             return this;
+        }
+
+        private void event(Glyph icon, String action, String value) {
+            kind.setIcon(icon);
+            kind.setText(action);
+            detail.setText(value);
         }
     }
 }

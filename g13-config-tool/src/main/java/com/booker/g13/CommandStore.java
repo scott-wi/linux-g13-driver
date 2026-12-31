@@ -31,7 +31,21 @@ public final class CommandStore {
         if (Files.exists(path)) try (var in = Files.newInputStream(path)) { p.load(in); }
         return p;
     }
+
+    record Assignment(int bank, int code) {
+        String property() { return "G" + code; }
+
+        // A newer assignment on this button must survive an older edit dialog.
+        void removeFrom(Properties layout, String commandId) {
+            layout.remove(property(), "q," + commandId);
+        }
+    }
+
     public static void save(Path directory, Properties command) throws IOException {
+        save(directory, command, Set.of());
+    }
+
+    static void save(Path directory, Properties command, Set<Assignment> removals) throws IOException {
         String id = command.getProperty("id");
         if (!validId(id)) throw new IOException("Invalid command ID");
         if (command.getProperty("name", "").isBlank()) throw new IOException("A command needs a name.");
@@ -39,7 +53,12 @@ public final class CommandStore {
         // Drivers monitor bank files; publish edits only after the definition is durable.
         for (int bank = 0; bank < 4; bank++) {
             Path file = directory.resolve("bindings-" + bank + ".properties");
-            if (Files.exists(file)) atomic(file, read(file));
+            if (!Files.exists(file)) continue;
+            Properties bindings = read(file);
+            for (Assignment assignment : removals) {
+                if (assignment.bank() == bank) assignment.removeFrom(bindings, id);
+            }
+            atomic(file, bindings);
         }
     }
     static void atomic(Path path, Properties p) throws IOException {

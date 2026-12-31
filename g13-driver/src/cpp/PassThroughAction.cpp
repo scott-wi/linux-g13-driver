@@ -25,6 +25,10 @@ int PassThroughAction::getKeyCode() const {
 	return this->keycode;
 }
 
+bool PassThroughAction::uses_joystick() const {
+    return UInput::joystick_button(keycode);
+}
+
 /**
  * @brief Sets a new keycode for this action.
  * @param code The new Linux keycode.

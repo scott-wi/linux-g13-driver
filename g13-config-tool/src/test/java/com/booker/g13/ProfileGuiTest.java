@@ -1,6 +1,7 @@
 package com.booker.g13;
 
 import java.awt.*;
+import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.*;
 import java.util.*;
@@ -18,7 +19,7 @@ public class ProfileGuiTest {
     }
     static JButton button(Container parent, String label) {
         for (Component c : parent.getComponents()) {
-            if (c instanceof JButton b && b.getText().equals(label)) return b;
+            if (c instanceof JButton b && (label.equals(b.getText()) || label.equals(b.getAccessibleContext().getAccessibleName()))) return b;
             if (c instanceof Container container) { JButton b = button(container, label); if (b != null) return b; }
         }
         return null;
@@ -389,6 +390,260 @@ public class ProfileGuiTest {
         captureEvent(capture, java.awt.event.KeyEvent.KEY_PRESSED, code, location);
         captureEvent(capture, java.awt.event.KeyEvent.KEY_RELEASED, code, location);
     }
+    static void checkWindowRestore() throws Exception {
+        Dimension preferred = new Dimension(1300, 850), minimum = new Dimension(1100, 720);
+        Rectangle primary = new Rectangle(0, 32, 1920, 1048);
+        Rectangle left = new Rectangle(-1920, 0, 1920, 1080);
+        Rectangle saved = new Rectangle(-1700, 110, 1500, 860);
+        ProfileImportTest.check(WindowState.fit(saved, preferred, minimum, java.util.List.of(primary, left)).equals(saved),
+                "valid position on the left display was lost");
+        Rectangle fallback = WindowState.fit(saved, preferred, minimum, java.util.List.of(primary));
+        ProfileImportTest.check(primary.contains(fallback) && fallback.getCenterX() == primary.getCenterX(),
+                "removed monitor left the window offscreen");
+        Rectangle portrait = new Rectangle(-900, 32, 900, 1568);
+        Rectangle rotated = WindowState.fit(saved, preferred, minimum, java.util.List.of(primary, portrait));
+        ProfileImportTest.check(portrait.contains(rotated) && rotated.width == 900, "rotated display clips the window");
+        Rectangle edge = WindowState.fit(new Rectangle(1200, 0, 1250, 900), preferred, minimum, java.util.List.of(primary));
+        ProfileImportTest.check(primary.contains(edge) && edge.y == 32 && edge.x == 670, "window overlaps desktop insets");
+        Path file = Configs.getRootDir().resolve("window.properties");
+        ProfileImportTest.check(!new WindowState(file).shouldRestore(), "first launch should stay tray-only");
+        Properties session = new Properties();
+        session.setProperty("open", "true");
+        CommandStore.atomic(file, session);
+        ProfileImportTest.check(new WindowState(file).shouldRestore(), "interrupted editor did not reopen");
+        ProcessHandle self = ProcessHandle.current();
+        session.setProperty("pid", Long.toString(self.pid()));
+        session.setProperty("started", self.info().startInstant().orElseThrow().toString());
+        CommandStore.atomic(file, session);
+        ProfileImportTest.check(!new WindowState(file).shouldRestore(), "driver restart would duplicate an open editor");
+        session.setProperty("open", "false");
+        session.remove("pid");
+        CommandStore.atomic(file, session);
+        ProfileImportTest.check(!new WindowState(file).shouldRestore(), "closed editor would reopen");
+    }
+
+    static void checkMacroEvents() throws Exception {
+        Properties original = new Properties();
+        original.setProperty("name", "Mixed input");
+        original.setProperty("action", "s");
+        original.setProperty("sequence", "kd.42,ku.42");
+        var view = CommandEditor.build(original);
+        var editor = view.macro();
+        var list = find(editor, JList.class);
+        list.setSelectedIndex(0);
+        var picker = new MacroEventPanel();
+        picker.type.setSelectedItem("Mouse button");
+        picker.key.setSelectedItem(JavaToLinuxKeymapping.C_CODE_TO_DATA.get(272));
+        picker.action.setSelectedItem("Double-click");
+        editor.insertSteps(picker.steps());
+        ProfileImportTest.check(list.getSelectedIndex() == 5, "insertion did not select the end of the double-click");
+
+        picker.type.setSelectedItem("Mouse wheel");
+        for (int i = 0; i < 4; i++) {
+            picker.action.setSelectedIndex(i);
+            editor.insertSteps(picker.steps());
+        }
+        list.clearSelection();
+        picker.type.setSelectedItem("Keyboard");
+        picker.key.setSelectedItem(JavaToLinuxKeymapping.C_CODE_TO_DATA.get(30));
+        picker.action.setSelectedItem("Press only");
+        editor.insertSteps(picker.steps());
+        boolean rejected = false;
+        try { view.commit().get(); } catch (IllegalArgumentException expected) { rejected = true; }
+        ProfileImportTest.check(rejected, "accepted a manual press without a release");
+        editor.insertSteps(java.util.List.of("d.100"));
+        picker.action.setSelectedItem("Release only");
+        editor.insertSteps(picker.steps());
+        picker.type.setSelectedItem("Media");
+        picker.key.setSelectedItem(JavaToLinuxKeymapping.C_CODE_TO_DATA.get(164));
+        editor.insertSteps(picker.steps());
+        picker.type.setSelectedItem("Function keys (F1–F24)");
+        picker.key.setSelectedItem(JavaToLinuxKeymapping.C_CODE_TO_DATA.get(194));
+        editor.insertSteps(picker.steps());
+        picker.type.setSelectedItem("Key combination");
+        picker.capture.start();
+        captureEvent(picker.capture, KeyEvent.KEY_PRESSED, KeyEvent.VK_CONTROL, KeyEvent.KEY_LOCATION_LEFT);
+        captureKey(picker.capture, KeyEvent.VK_W, KeyEvent.KEY_LOCATION_STANDARD);
+        captureEvent(picker.capture, KeyEvent.KEY_RELEASED, KeyEvent.VK_CONTROL, KeyEvent.KEY_LOCATION_LEFT);
+        editor.insertSteps(picker.steps());
+        String sequence = "kd.42,kd.272,ku.272,d.50,kd.272,ku.272,wv.1,wv.-1,wh.-1,wh.1,ku.42,"
+                + "kd.30,d.100,ku.30,kd.164,ku.164,kd.194,ku.194,kd.29,kd.17,ku.17,ku.29";
+        Properties edited = view.commit().get();
+        ProfileImportTest.check(sequence.equals(edited.getProperty("sequence")), "manual steps lost order or key codes");
+        ProfileImportTest.check("kd.42,ku.42".equals(original.getProperty("sequence")), "manual events changed original before save");
+        Path folder = Files.createTempDirectory("g13-events-");
+        try {
+            edited.setProperty("id", "mixed");
+            CommandStore.save(folder, edited);
+            var reopened = CommandEditor.build(CommandStore.load(folder).get(0));
+            ProfileImportTest.check(sequence.equals(reopened.commit().get().getProperty("sequence")), "manual events changed on reopen");
+        } finally {
+            try (var paths = Files.walk(folder)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
+    }
+
+    static void checkStepReordering() {
+        Properties command = new Properties();
+        command.setProperty("action", "s");
+        String original = "kd.17,d.52,ku.17,kd.18,d.75,ku.18";
+        command.setProperty("sequence", original);
+        var view = CommandEditor.build(command);
+        var editor = view.macro();
+        var list = find(editor, JList.class);
+        ProfileImportTest.check(list.getDropMode() == DropMode.INSERT && !editor.moveSteps(0),
+                "macro list needs an insertion target and a selection");
+        list.setSelectionInterval(0, 2);
+        ProfileImportTest.check(!editor.moveSteps(1) && !editor.moveSteps(3) && !editor.moveSteps(-1)
+                && !editor.moveSteps(7), "invalid or unchanged drop modified sequence");
+        ProfileImportTest.check(editor.moveSteps(6) && Arrays.equals(list.getSelectedIndices(), new int[]{3, 4, 5})
+                && "kd.18,d.75,ku.18,kd.17,d.52,ku.17".equals(view.commit().get().getProperty("sequence")),
+                "moving a block down changed its order, selection, or destination");
+        ProfileImportTest.check(original.equals(command.getProperty("sequence")), "drag changed live sequence before Save");
+        ProfileImportTest.check(editor.moveSteps(0) && original.equals(view.commit().get().getProperty("sequence")),
+                "moving to the first row failed");
+        list.setSelectedIndices(new int[]{1, 4});
+        ProfileImportTest.check(editor.moveSteps(2) && Arrays.equals(list.getSelectedIndices(), new int[]{1, 2})
+                && "kd.17,d.52,d.75,ku.17,kd.18,ku.18".equals(view.commit().get().getProperty("sequence")),
+                "disjoint steps lost relative order");
+        list.setSelectedIndex(1);
+        editor.edit();
+        var value = find(list, JTextField.class);
+        value.setText("-10");
+        ProfileImportTest.check(!editor.moveSteps(6), "drag accepted an invalid pending delay");
+        value.setText("95");
+        ProfileImportTest.check(editor.moveSteps(6) && "kd.17,d.75,ku.17,kd.18,ku.18,d.95".equals(view.commit().get().getProperty("sequence")),
+                "drag lost a pending delay");
+        list.setSelectedIndex(0);
+        editor.moveSteps(6);
+        boolean rejected = false;
+        try { view.commit().get(); } catch (IllegalArgumentException invalid) { rejected = true; }
+        ProfileImportTest.check(rejected, "saving accepted a release before its press");
+        editor.startStopRecording();
+        ProfileImportTest.check(list.getTransferHandler().getSourceActions(list) == TransferHandler.NONE,
+                "recording allowed drag");
+        editor.startStopRecording();
+        combo(view.panel(), "Keystrokes").setSelectedIndex(1);
+        ProfileImportTest.check(list.getTransferHandler().getSourceActions(list) == TransferHandler.NONE,
+                "text mode allowed drag");
+    }
+
+    static void checkInlineDelay() {
+        Properties original = new Properties();
+        original.setProperty("action", "s");
+        original.setProperty("sequence", "kd.18,d.52,ku.18");
+        var view = CommandEditor.build(original);
+        var editor = view.macro();
+        var list = find(editor, JList.class);
+        var value = find(list, JTextField.class);
+        view.panel().setSize(view.panel().getPreferredSize());
+        layout(view.panel());
+        list.setSelectedIndex(1);
+        button(editor, "Edit delay").doClick(0);
+        ProfileImportTest.check(value.getParent().isVisible() && "52".equals(value.getSelectedText())
+                && list.getCellBounds(1, 1).contains(value.getParent().getBounds()), "delay not editable in the selected row");
+        for (String invalid : new String[]{"", "-1", "60001", "bad"}) {
+            value.setText(invalid);
+            value.postActionEvent();
+            ProfileImportTest.check(value.getParent().isVisible() && "d.52".equals(list.getModel().getElementAt(1)),
+                    "invalid delay changed the macro");
+        }
+        value.setText("250");
+        value.postActionEvent();
+        ProfileImportTest.check(!value.getParent().isVisible() && "d.250".equals(list.getModel().getElementAt(1)),
+                "Enter did not apply delay");
+        editor.edit();
+        value.setText("300");
+        var escape = KeyStroke.getKeyStroke("ESCAPE");
+        value.getActionMap().get(value.getInputMap().get(escape)).actionPerformed(new java.awt.event.ActionEvent(value, 0, "cancel"));
+        ProfileImportTest.check("d.250".equals(list.getModel().getElementAt(1)), "Escape changed existing delay");
+        editor.addDelay();
+        ProfileImportTest.check("100".equals(value.getSelectedText()), "new delay did not open inline");
+        value.getActionMap().get(value.getInputMap().get(escape)).actionPerformed(new java.awt.event.ActionEvent(value, 0, "cancel"));
+        ProfileImportTest.check(list.getModel().getSize() == 3 && list.getSelectedIndex() == 1,
+                "cancelling delay insertion changed sequence or position");
+        editor.addDelay();
+        value.setText("60000");
+        ProfileImportTest.check("kd.18,d.250,d.60000,ku.18".equals(view.commit().get().getProperty("sequence")),
+                "saving with an active edit lost or misplaced delay");
+        ProfileImportTest.check("kd.18,d.52,ku.18".equals(original.getProperty("sequence")), "editing changed live command");
+    }
+
+    static void checkMacroLayout() {
+        Properties command = new Properties();
+        command.setProperty("action", "s");
+        command.setProperty("id", "macro-layout");
+        command.setProperty("sequence", "kd.17,d.120,ku.17");
+        Properties[] layouts = {new Properties(), new Properties(), new Properties()};
+        layouts[0].setProperty("G0", "q,macro-layout");
+        for (boolean dark : new boolean[]{false, true}) {
+            UiTheme.apply(dark);
+            var view = CommandEditor.build(command, false, new CommandEditor.Assignments(layouts, "macro-layout"));
+            var pane = view.panel();
+            pane.setSize(pane.getPreferredSize());
+            var list = find(view.macro(), JList.class);
+            var playback = combo(pane, "Once");
+            var row = playback.getParent();
+            JSpinner delay = find(row, JSpinner.class);
+            JSpinner count = (JSpinner) row.getComponent(row.getComponentCount() - 1);
+            for (int mode : new int[]{0, 3, 1, 2, 0, 3}) {
+                playback.setSelectedIndex(mode);
+                layout(pane);
+                ProfileImportTest.check(delay.isVisible() == (mode != 0) && count.isVisible() == (mode == 3),
+                        "wrong repeat controls for " + playback.getSelectedItem());
+                if (mode == 3) {
+                    ProfileImportTest.check(count.getY() == playback.getY() && count.getX() + count.getWidth() <= row.getWidth(),
+                            "fixed-count playback wrapped or clipped");
+                    delay.setValue(250);
+                    count.setValue(8);
+                }
+                ProfileImportTest.check(list.getParent().getHeight() >= 10 * list.getFixedCellHeight(),
+                        "macro list has fewer than ten visible steps");
+            }
+            var saved = view.commit().get();
+            ProfileImportTest.check("250".equals(saved.getProperty("repeatdelay")) && "8".equals(saved.getProperty("repeatcount")),
+                    "changing playback modes lost draft settings");
+            JButton edit = button(pane, "Edit delay"), delete = button(pane, "Delete step");
+            ProfileImportTest.check(!edit.isEnabled() && !delete.isEnabled(), "step actions enabled with no selection");
+            list.setSelectedIndex(1);
+            ProfileImportTest.check(edit.isEnabled() && delete.isEnabled() && edit.getIcon() != null && edit.getToolTipText() != null,
+                    "selected delay missing accessible edit tool");
+            list.setSelectedIndex(0);
+            ProfileImportTest.check(!edit.isEnabled() && delete.isEnabled(), "keypress selection enabled delay editing");
+            list.getActionMap().get(list.getInputMap().get(KeyStroke.getKeyStroke("DELETE")))
+                    .actionPerformed(new java.awt.event.ActionEvent(list, 0, "delete"));
+            ProfileImportTest.check(list.getModel().getSize() == 2, "Delete shortcut did not remove selected step");
+        }
+        UiTheme.apply(false);
+    }
+
+    static void checkMacroRecording() {
+        Properties original = new Properties();
+        original.setProperty("action", "s");
+        original.setProperty("sequence", "kd.17,ku.17");
+        var view = CommandEditor.build(original);
+        MacroEditorPanel editor = view.macro();
+        JButton record = button(editor, "Clear and record");
+        record.doClick();
+        ProfileImportTest.check(editor.isRecording() && record.isEnabled() && "Stop recording".equals(record.getText()),
+                "starting recording disabled the Stop button");
+        ProfileImportTest.check(!record.getFocusTraversalKeysEnabled(), "Tab would leave the recorder");
+        ProfileImportTest.check(!button(editor, "Add delay").isEnabled() && !button(editor, "Add event…").isEnabled(), "editing enabled during capture");
+        for (int code : new int[]{KeyEvent.VK_A, KeyEvent.VK_SPACE}) {
+            for (int id : new int[]{KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED}) {
+                var event = new KeyEvent(record, id, 100, 0, code, KeyEvent.CHAR_UNDEFINED);
+                KeyboardFocusManager.getCurrentKeyboardFocusManager().redispatchEvent(record, event);
+                ProfileImportTest.check(event.isConsumed() && editor.isRecording(), "macro key triggered a dialog action");
+            }
+        }
+        record.doClick();
+        ProfileImportTest.check(!editor.isRecording() && button(editor, "Add delay").isEnabled()
+                && record.getFocusTraversalKeysEnabled(), "Stop did not restore editing and navigation");
+        ProfileImportTest.check("kd.30,d.0,ku.30,d.0,kd.57,d.0,ku.57".equals(view.commit().get().getProperty("sequence")),
+                "recording did not replace the draft with A and Space");
+        ProfileImportTest.check("kd.17,ku.17".equals(original.getProperty("sequence")), "recording changed the original command");
+    }
     static void checkChordEditing() throws Exception {
         for (String action : new String[]{"c,42,17", "c,100,97,17", "c,17,42,30", "c,125,126", "c,700,17", "p,k.700", "p,k.289", "p,k.272", "p,k.279", "p,k.164", "p,k.183", "p,k.194", "p,k.110", "p,k.89"}) {
             Properties original = new Properties(); original.setProperty("name", "Imported chord"); original.setProperty("action", action);
@@ -509,17 +764,267 @@ public class ProfileGuiTest {
         ProfileImportTest.check(!quick.capture().isCapturing() && assigned[0] == null, "changing command type left capture active");
     }
 
-    static void checkCommandAssociationEditing() throws Exception {
-        Properties saved = Configs.loadBindings(2);
+    static void dragCommand(JList<?> list) {
+        var press = new java.awt.event.MouseEvent(list, java.awt.event.MouseEvent.MOUSE_PRESSED, 0,
+                java.awt.event.MouseEvent.BUTTON1_DOWN_MASK, 5, 5, 1, false, java.awt.event.MouseEvent.BUTTON1);
+        list.getTransferHandler().exportAsDrag(list, press, TransferHandler.COPY);
+    }
+
+    static void moveCommand(JList<?> list, ImageMap map, Point point, int type) {
+        Point local = SwingUtilities.convertPoint(map, point, list);
+        java.awt.event.MouseEvent event = new java.awt.event.MouseEvent(list, type, 0, java.awt.event.MouseEvent.BUTTON1_DOWN_MASK,
+                local.x, local.y, 0, false, java.awt.event.MouseEvent.BUTTON1);
+        // Skip BasicListUI's native shortcut lookup in the headless toolkit.
+        event.consume();
+        list.dispatchEvent(event);
+    }
+
+    static boolean showsDropBadge(ImageMap map, Point point) {
+        BufferedImage image = new BufferedImage(map.getWidth(), map.getHeight(), BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        map.paint(g);
+        g.dispose();
+        return image.getRGB(point.x + 17, point.y + 17) == new Color(42, 217, 154).getRGB();
+    }
+
+    static void checkCommandChips() {
+        String title = "Shared <macro> & " + "long command name ".repeat(8);
+        Properties command = new Properties();
+        command.setProperty("name", title);
+        command.setProperty("action", "s");
+        CommandListRenderer renderer = new CommandListRenderer();
+        for (boolean dark : new boolean[]{true, false}) {
+            UiTheme.apply(dark);
+            JList<Properties> list = new JList<>();
+            list.setSize(320, 100);
+            for (boolean selected : new boolean[]{true, false}) {
+                var row = renderer.getListCellRendererComponent(list, command, 0, selected, selected);
+                ProfileImportTest.check(hasLabel(renderer, title) && hasLabel(renderer, "Macro")
+                        && renderer.getToolTipText().contains(title)
+                        && renderer.getAccessibleContext().getAccessibleName().contains("Macro"),
+                        "command chip lost its name, action, tooltip or accessible description");
+                JLabel chip = (JLabel) renderer.getComponent(1);
+                Color fill = new Color(dark ? 0xE0ADFF : 0x7436A8);
+                ProfileImportTest.check(chip.getBackground().equals(fill)
+                        && chip.getForeground().equals(dark ? new Color(0x101827) : Color.WHITE)
+                        && chip.getWidth() >= chip.getPreferredSize().width && chip.getX() + chip.getWidth() <= list.getWidth(),
+                        "long command name clipped the chip or changed its theme colors");
+                BufferedImage image = new BufferedImage(row.getWidth(), row.getHeight(), BufferedImage.TYPE_INT_RGB);
+                Graphics2D graphics = image.createGraphics();
+                row.paint(graphics);
+                graphics.dispose();
+                ProfileImportTest.check(image.getRGB(chip.getX() + 6, chip.getY() + chip.getHeight() / 2) == fill.getRGB()
+                        && image.getRGB(chip.getX(), chip.getY()) == row.getBackground().getRGB(),
+                        "command chip did not render with rounded corners over the row background");
+            }
+            command.setProperty("unsupported", "Unavailable on this device");
+            renderer.getListCellRendererComponent(list, command, 0, false, false);
+            ProfileImportTest.check(hasLabel(renderer, "Unsupported") && "Unavailable on this device".equals(renderer.getToolTipText()),
+                    "reused renderer lost unsupported status or explanation");
+            command.remove("unsupported");
+        }
+    }
+
+    static BufferedImage renderKeyLabel(ImageMap map, Key key) {
+        BufferedImage image = new BufferedImage(162, 26, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
         try {
-            Properties bank = new Properties(); bank.putAll(saved); bank.remove("G0"); bank.remove("G1");
-            KeybindPanel panel = new KeybindPanel(); panel.setBindings(2, bank);
+            g.setColor(Color.WHITE);
+            CommandChip chip = map.previewChip(key);
+            ImageMap.drawLabel(g, chip == null ? ImageMap.bindingLabel(key) : chip.text(),
+                    new Font(Font.SANS_SERIF, Font.BOLD, 14), new Rectangle(6, 2, 150, 22), 8, chip);
+        } finally { g.dispose(); }
+        return image;
+    }
+
+    static void previewShift(ImageMap map, Component source, int type, int location) {
+        KeyEvent event = new KeyEvent(source, type, 0, 0, KeyEvent.VK_SHIFT, KeyEvent.CHAR_UNDEFINED, location);
+        ProfileImportTest.check(!map.handleShift(event) && !event.isConsumed(), "preview intercepted keyboard input");
+    }
+
+    static void checkKeypadChips() {
+        ImageMap map = new ImageMap();
+        JTextField source = new JTextField();
+        CommandChip macro = CommandChip.forAction("s");
+        Key key = Key.getKeyFor(0);
+        int left = KeyEvent.KEY_LOCATION_LEFT, right = KeyEvent.KEY_LOCATION_RIGHT;
+        int press = KeyEvent.KEY_PRESSED, release = KeyEvent.KEY_RELEASED;
+        for (boolean dark : new boolean[]{true, false}) {
+            UiTheme.apply(dark);
+            key.setMappedValue("Heal", macro);
+            BufferedImage normal = renderKeyLabel(map, key);
+            ProfileImportTest.check(map.previewChip(key) == null && normal.getRGB(81, 6) != macro.background().getRGB(),
+                    "ordinary preview should show just the name");
+            previewShift(map, source, press, left);
+            previewShift(map, source, press, left);
+            previewShift(map, source, press, right);
+            previewShift(map, source, release, left);
+            BufferedImage shifted = renderKeyLabel(map, key);
+            key.setMappedValue("A much longer name", macro);
+            BufferedImage renamed = renderKeyLabel(map, key);
+            ProfileImportTest.check(map.previewChip(key) == macro && shifted.getRGB(81, 6) == macro.background().getRGB(),
+                    "holding either Shift should display the action chip");
+            for (int y = 0; y < shifted.getHeight(); y++) for (int x = 0; x < shifted.getWidth(); x++)
+                ProfileImportTest.check(shifted.getRGB(x, y) == renamed.getRGB(x, y), "Shift view still displayed the name");
+            previewShift(map, source, release, right);
+            ProfileImportTest.check(map.previewChip(key) == null, "releasing Shift did not restore command names");
+            key.setMappedValue("Long assignment ".repeat(12));
+            BufferedImage longText = renderKeyLabel(map, key);
+            ProfileImportTest.check(longText.getRGB(159, 12) == Color.BLACK.getRGB(), "text escaped the button");
+        }
+        key.setMappedValue("SPACE");
+        ProfileImportTest.check("␣".equals(ImageMap.bindingLabel(key)) && "␣".equals(CommandChip.forAction("p,k.57").text()),
+                "space should display the open-box glyph");
+        for (int i = 0; i < 3; i++) {
+            key.setMappedValue("Switch to M" + (i + 1));
+            String shortName = "M" + (i + 1);
+            ProfileImportTest.check(shortName.equals(ImageMap.bindingLabel(key))
+                    && shortName.equals(CommandChip.forAction("b," + i).text()), "layout label was not compact");
+        }
+        key.setMappedValue("Unassigned");
+    }
+
+    static void checkTextCarets() {
+        var fields = java.util.List.of(new JTextField("Tab"), new JTextArea(), new JFormattedTextField());
+        for (boolean dark : new boolean[]{true, false}) {
+            UiTheme.apply(dark);
+            for (var field : fields) {
+                SwingUtilities.updateComponentTreeUI(field);
+                ProfileImportTest.check(field.getCaretColor().equals(field.getForeground()),
+                        field.getUIClassID() + " caret did not follow the text color on theme switch");
+            }
+            ProfileImportTest.check(new JTextField().getCaretColor().equals(fields.get(0).getCaretColor()),
+                    "new text fields use a different caret color");
+        }
+    }
+
+    static void checkCommandDrops(G13 gui) throws Exception {
+        KeybindPanel panel = find(gui, KeybindPanel.class);
+        ImageMap map = find(gui, ImageMap.class);
+        map.setSize(720, 850);
+        Key target = Key.getKeyFor(2);
+        Rectangle bounds = target.getShape().getBounds();
+        Point center = map.imagePointToComponent(bounds.getCenterX(), bounds.getCenterY());
+        Properties before = Configs.loadBindings(0);
+        JList<?> list = find(panel, JList.class);
+        Properties command = (Properties) list.getSelectedValue();
+        int move = java.awt.event.MouseEvent.MOUSE_DRAGGED;
+        int release = java.awt.event.MouseEvent.MOUSE_RELEASED;
+        dragCommand(list);
+        moveCommand(list, map, center, move);
+        ProfileImportTest.check(showsDropBadge(map, center) && before.equals(Configs.loadBindings(0)),
+                "hover on a compatible button must show a plus and wait for release");
+        moveCommand(list, map, new Point(0, 0), move);
+        ProfileImportTest.check(!showsDropBadge(map, center), "plus remained visible over blank space");
+        moveCommand(list, map, center, move);
+        moveCommand(list, map, center, release);
+        ProfileImportTest.check(!showsDropBadge(map, center) && map.selectedKey() == target
+                && panel.assignedCommand() == command && command.getProperty("name").equals(target.getMappedValue()),
+                "drop did not clear the badge and update the preview, selection and assigned command");
+        before.setProperty("G2", before.getProperty("G0"));
+        ProfileImportTest.check(before.equals(Configs.loadBindings(0)), "drop changed other keys or lost the command reference");
+        // Change only the in-memory fixture. Reload below restores the saved definition.
+        String action = command.getProperty("action");
+        command.setProperty("action", "joystick");
+        Rectangle direction = Key.getKeyFor(36).getShape().getBounds();
+        Point stick = map.imagePointToComponent(direction.getCenterX(), direction.getCenterY());
+        dragCommand(list);
+        moveCommand(list, map, center, move);
+        ProfileImportTest.check(!showsDropBadge(map, center), "regular key offered to accept a joystick command");
+        moveCommand(list, map, stick, move);
+        ProfileImportTest.check(showsDropBadge(map, stick), "joystick direction lacked the valid drop badge");
+        moveCommand(list, map, center, release);
+        command.setProperty("unsupported", "unsupported action");
+        dragCommand(list);
+        moveCommand(list, map, stick, move);
+        moveCommand(list, map, stick, release);
+        ProfileImportTest.check(!showsDropBadge(map, stick) && before.equals(Configs.loadBindings(0)),
+                "incompatible or unsupported drag changed the layout");
+        command.remove("unsupported");
+        command.setProperty("action", action);
+        dragCommand(list);
+        panel.reloadCommands();
+        moveCommand(list, map, stick, release);
+        ProfileImportTest.check(before.equals(Configs.loadBindings(0)), "stale drag survived command reload");
+    }
+
+    static JButton removeAssignment(Container parent, String label) {
+        for (Component child : parent.getComponents()) {
+            if (child instanceof JButton b
+                    && ("Remove " + label).equals(b.getAccessibleContext().getAccessibleName())) return b;
+            if (child instanceof Container nested) {
+                JButton found = removeAssignment(nested, label);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    static void checkAssignedCommandType() {
+        for (String[] example : new String[][]{
+            {"p,k.273", "Mouse"}, {"p,k.164", "Special Key"}, {"p,k.194", "Special Key"},
+            {"s", "Macro"}, {"b,2", "Switch layout"}, {"joystick", "Joystick"},
+            {"", "Unsupported Windows command"}, {"p,k.17", "Keypress"}, {"c,29,17", "Keypress"}
+        }) {
+            Properties command = new Properties();
+            command.setProperty("name", "Test binding");
+            command.setProperty("action", example[0]);
+            if (example[0].isEmpty()) command.setProperty("unsupported", "Imported action");
+            if (example[0].equals("s")) {
+                command.setProperty("sequence", "kd.272,ku.272");
+                command.setProperty("repeatmode", "count");
+                command.setProperty("repeatcount", "7");
+            }
+            for (boolean quick : new boolean[]{true, false}) {
+                var view = CommandEditor.build(command, quick);
+                if (quick) CommandEditor.beginQuickAssignment(view, () -> { throw new AssertionError("opening a command saved it"); });
+                var type = combo(view.panel(), "Keypress");
+                ProfileImportTest.check(example[1].equals(type.getSelectedItem()), "wrong editor for " + example[0]);
+                ProfileImportTest.check(view.capture().isCapturing() == (quick && example[1].equals("Keypress")),
+                        "unexpected key capture for " + example[0]);
+                ProfileImportTest.check(view.macro().getParent().isVisible() == example[1].equals("Macro"),
+                        "macro editor visibility disagrees with type");
+                var saved = view.commit().get();
+                for (String property : command.stringPropertyNames())
+                    ProfileImportTest.check(command.getProperty(property).equals(saved.getProperty(property)),
+                            "opening " + example[1] + " changed " + property);
+            }
+        }
+    }
+
+    static void checkQuickRemoval() {
+        Properties command = new Properties();
+        command.setProperty("id", "jump");
+        command.setProperty("name", "Change layout");
+        command.setProperty("action", "b,1");
+        Properties[] banks = {new Properties(), new Properties(), new Properties(), new Properties()};
+        banks[0].setProperty("G35", "q,jump");
+        banks[3].setProperty("G0", "q,jump");
+        var assignments = new CommandEditor.Assignments(banks, "jump");
+        var view = CommandEditor.build(command, true, assignments);
+        ProfileImportTest.check(removeAssignment(view.panel(), "M4 · G1") == null
+                && assignments.removed.isEmpty(), "editor exposed the compatibility bank");
+        CommandEditor.beginQuickAssignment(view, () -> { throw new AssertionError("removal auto-saved"); });
+        removeAssignment(view.panel(), "M1 · Stick").doClick();
+        ProfileImportTest.check(view.commit().get().getProperty("action").equals("b,1")
+                && "q,jump".equals(banks[0].getProperty("G35")), "quick removal replaced an action before Save");
+        banks[0].setProperty("G35", "q,other");
+        assignments.removed.iterator().next().removeFrom(banks[0], "jump");
+        ProfileImportTest.check("q,other".equals(banks[0].getProperty("G35")), "removal erased a newer assignment");
+    }
+
+    static void checkCommandAssociationEditing() throws Exception {
+        Properties[] saved = {Configs.loadBindings(0), Configs.loadBindings(1), Configs.loadBindings(2)};
+        Properties[] layouts = { (Properties) saved[0].clone(), (Properties) saved[1].clone(), (Properties) saved[2].clone() };
+        try {
+            Properties bank = layouts[2]; bank.remove("G0"); bank.remove("G1");
+            KeybindPanel panel = new KeybindPanel(); panel.setBindings(2, layouts);
             int count = CommandStore.load(Configs.getConfigDir()).size();
-            panel.commandEditor = original -> null;
+            panel.commandEditor = (original, assignments) -> null;
             panel.editKeyCommand(Key.getKeyFor(0));
             ProfileImportTest.check(!bank.containsKey("G0") && CommandStore.load(Configs.getConfigDir()).size() == count,
                     "cancelling a new command changed assignments or catalog");
-            panel.commandEditor = original -> {
+            panel.commandEditor = (original, assignments) -> {
                 var quick = CommandEditor.build(original, true);
                 Properties[] assigned = new Properties[1];
                 CommandEditor.beginQuickAssignment(quick, () -> assigned[0] = quick.commit().get());
@@ -530,12 +1035,44 @@ public class ProfileGuiTest {
             String reference = Configs.loadBindings(2).getProperty("G0");
             ProfileImportTest.check(reference != null && reference.startsWith("q,"), "new preview command was not assigned on Save");
             panel.setSelectedKey(Key.getKeyFor(1)); button(panel, "Assign to button").doClick();
-            panel.commandEditor = original -> {
+            panel.commandEditor = (original, assignments) -> {
                 ProfileImportTest.check(reference.equals("q," + original.getProperty("id")), "opened the wrong command");
                 Properties edited = new Properties(); edited.putAll(original); edited.setProperty("name", "Renamed preview command"); return edited;
             };
             panel.editKeyCommand(Key.getKeyFor(0));
             ProfileImportTest.check(reference.equals(Configs.loadBindings(2).getProperty("G0")), "editing changed command identity");
+            // The same physical key in a different layout is a distinct assignment.
+            layouts[0].setProperty("G0", reference);
+            layouts[1].setProperty("G21", reference);
+            Configs.saveBindings(0, layouts[0]);
+            Configs.saveBindings(1, layouts[1]);
+            panel.commandEditor = (original, assignments) -> {
+                var view = CommandEditor.build(original, false, assignments);
+                ProfileImportTest.check(removeAssignment(view.panel(), "M1 · G1") != null
+                        && removeAssignment(view.panel(), "M2 · G22") != null
+                        && removeAssignment(view.panel(), "M3 · G1") != null
+                        && removeAssignment(view.panel(), "M3 · G2") != null
+                        && removeAssignment(view.panel(), "M1 · G2") == null,
+                        "editor did not list this command's button assignments by layout and physical key");
+                removeAssignment(view.panel(), "M1 · G1").doClick();
+                ProfileImportTest.check(removeAssignment(view.panel(), "M1 · G1") == null,
+                        "removed assignment remained visible");
+                return null;
+            };
+            panel.editKeyCommand(Key.getKeyFor(0));
+            ProfileImportTest.check(reference.equals(layouts[0].getProperty("G0"))
+                    && reference.equals(Configs.loadBindings(0).getProperty("G0")), "Cancel removed a binding");
+            panel.commandEditor = (original, assignments) -> {
+                var view = CommandEditor.build(original, true, assignments);
+                removeAssignment(view.panel(), "M1 · G1").doClick();
+                removeAssignment(view.panel(), "M2 · G22").doClick();
+                return view.commit().get();
+            };
+            panel.editKeyCommand(Key.getKeyFor(0));
+            ProfileImportTest.check(!layouts[0].containsKey("G0") && !layouts[1].containsKey("G21")
+                    && !Configs.loadBindings(0).containsKey("G0") && !Configs.loadBindings(1).containsKey("G21")
+                    && reference.equals(bank.getProperty("G0")) && reference.equals(bank.getProperty("G1")),
+                    "saving removals lost another assignment or left a stale layout");
             menuItem(panel.associationMenu(panel.assignedCommand()), "Remove command association").doClick();
             Properties result = Configs.loadBindings(2);
             ProfileImportTest.check(!result.containsKey("G0") && reference.equals(result.getProperty("G1")),
@@ -543,7 +1080,18 @@ public class ProfileGuiTest {
             ProfileImportTest.check(CommandStore.load(Configs.getConfigDir()).stream().anyMatch(c ->
                     reference.equals("q," + c.getProperty("id")) && "Renamed preview command".equals(c.getProperty("name"))),
                     "removing association deleted the command");
-        } finally { Configs.saveBindings(2, saved); }
+            panel.commandEditor = (original, assignments) -> {
+                var view = CommandEditor.build(original, false, assignments);
+                removeAssignment(view.panel(), "M3 · G2").doClick();
+                ProfileImportTest.check(hasLabel(assignments, "No buttons assigned"), "last removal lacked empty state");
+                return view.commit().get();
+            };
+            panel.editKeyCommand(Key.getKeyFor(1));
+            ProfileImportTest.check(panel.assignedCommand() == null && !Configs.loadBindings(2).containsKey("G1")
+                    && CommandStore.load(Configs.getConfigDir()).size() == count + 1, "last removal deleted the reusable command");
+        } finally {
+            for (int bank = 0; bank < 3; bank++) Configs.saveBindings(bank, saved[bank]);
+        }
     }
 
     static void checkPreviewDoubleClick(G13 gui) {
@@ -567,7 +1115,7 @@ public class ProfileGuiTest {
         layout(gui);
         var originalEditor = bindings.commandEditor;
         Properties[] opened = new Properties[1];
-        bindings.commandEditor = command -> { opened[0] = command; return null; };
+        bindings.commandEditor = (command, assignments) -> { opened[0] = command; return null; };
         previewClick(map, map.imagePointToComponent(80, 203), 2, java.awt.event.MouseEvent.BUTTON1);
         ProfileImportTest.check(opened[0] != null && opened[0] == bindings.assignedCommand(),
                 "key double-click did not open its associated command");
@@ -654,6 +1202,15 @@ public class ProfileGuiTest {
         SwingUtilities.invokeAndWait(() -> {
             try {
                 checkChordEditing();
+                checkCommandChips();
+                checkKeypadChips();
+                checkTextCarets();
+                checkWindowRestore();
+                checkStepReordering();
+                checkInlineDelay();
+                checkMacroLayout();
+                checkMacroRecording();
+                checkMacroEvents();
                 Properties chordPreview = new Properties(); chordPreview.setProperty("name", "Sprint"); chordPreview.setProperty("action", "c,42,17");
                 var chordView = CommandEditor.build(chordPreview); chordView.panel().setSize(700, 660);
                 chordView.panel().setSize(chordView.panel().getPreferredSize());
@@ -769,6 +1326,8 @@ public class ProfileGuiTest {
                 ProfileImportTest.check(!CommandStore.load(Configs.getConfigDir()).stream().filter(c -> c.getProperty("id").equals(command.getProperty("id"))).findFirst().orElseThrow().getProperty("text").equals("Updated!\n"), "draft editor wrote before Save");
                 draft.setProperty("name", "Edited imported command"); CommandStore.save(Configs.getConfigDir(), draft);
                 checkSimpleKeyCapture();
+                checkAssignedCommandType();
+                checkQuickRemoval();
                 checkCommandAssociationEditing();
                 KeybindPanel bindings = find(gui, KeybindPanel.class);
                 combo(bindings, "Mapped keys").setSelectedIndex(1);
@@ -781,7 +1340,9 @@ public class ProfileGuiTest {
                 for (int i = 0; i < commandList.getModel().getSize(); i++) if ("Edited imported command".equals(((Properties)commandList.getModel().getElementAt(i)).getProperty("name"))) commandList.setSelectedIndex(i);
                 button(bindings, "Assign to button").doClick();
                 ProfileImportTest.check("Edited imported command".equals(Key.getKeyFor(0).getMappedValue()), "assignment preview did not use the command name");
-                bindings.setSelectedKey(Key.getKeyFor(2)); button(bindings, "Assign to button").doClick();
+                ProfileImportTest.check(CommandChip.forCommand((Properties) commandList.getSelectedValue()).equals(Key.getKeyFor(0).chip()),
+                        "keypad chip did not follow the assigned command");
+                checkCommandDrops(gui);
                 ProfileImportTest.check(Configs.loadBindings(0).getProperty("G0").equals(Configs.loadBindings(0).getProperty("G2")), "assigning a reusable command duplicated it");
                 draft.setProperty("name", "Renamed shared command"); CommandStore.save(Configs.getConfigDir(), draft);
                 bindings.reloadCommands();
@@ -852,14 +1413,20 @@ public class ProfileGuiTest {
                 BufferedImage measure = new BufferedImage(100, 30, BufferedImage.TYPE_INT_RGB);
                 Graphics2D mg = measure.createGraphics();
                 mg.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 14));
-                FontMetrics metrics = mg.getFontMetrics();
-                for (String value : java.util.List.of("A very long macro name", "Long text block ".repeat(200), "😀".repeat(30))) {
-                    for (int width : new int[] {0, 5, 20, 45, 90}) {
-                        String fitted = ImageMap.elide(value, metrics, width);
-                        ProfileImportTest.check(metrics.stringWidth(fitted) <= width, "label exceeds available width");
-                        ProfileImportTest.check(fitted.isEmpty() || fitted.endsWith("…"), "long label lacks ellipsis");
-                    }
-                }
+                Font original = mg.getFont();
+                ProfileImportTest.check(ImageMap.fitFont(mg, original, "W", 40, 8) == original,
+                        "short binding shrank unnecessarily");
+                Font fitted = ImageMap.fitFont(mg, original, "Space", 38, 8);
+                ProfileImportTest.check(fitted.getSize2D() < 14 && fitted.getSize2D() > 8
+                        && mg.getFontMetrics(fitted).stringWidth("Space") <= 38, "binding did not scale to fit");
+                ProfileImportTest.check(ImageMap.fitFont(mg, original, "Long text ".repeat(200), 40, 8).getSize2D() == 8,
+                        "long binding shrank below the minimum");
+                Key thumb = Key.getKeyFor(33);
+                Shape vertical = ImageMap.labelShape(thumb);
+                ProfileImportTest.check(ImageMap.labelBounds(vertical, 10).width
+                        > ImageMap.labelBounds(thumb.getShape(), 10).width * 2, "Thumb 1 label should use its long axis");
+                ProfileImportTest.check(ImageMap.labelShape(Key.getKeyFor(34)).getBounds().equals(Key.getKeyFor(34).getShape().getBounds()),
+                        "Thumb 2 label rotated");
                 mg.dispose();
                 ProfileImportTest.check("G1".equals(ImageMap.keyName(Key.getKeyFor(0))), "physical label is off by one");
                 ProfileImportTest.check("M1".equals(ImageMap.keyName(Key.getKeyFor(29))), "layout key label is incorrect");
@@ -867,14 +1434,14 @@ public class ProfileGuiTest {
                     Rectangle area = ImageMap.labelBounds(key.getShape(), 12);
                     ProfileImportTest.check(area.isEmpty() || key.getShape().contains(area), "label escapes a slanted key");
                 }
-                Key.getKeyFor(0).setMappedValue("Macro: A very long macro name with a text block\nsecond line");
+                Key.getKeyFor(0).setMappedValue("Macro: A very long macro name with a text block\nsecond line", CommandChip.forAction("s"));
                 ProfileImportTest.check(!ImageMap.bindingLabel(Key.getKeyFor(0)).contains("\n"), "multiline label was not normalized");
                 Key.getKeyFor(1).setMappedValue("W");
                 Key.getKeyFor(2).setMappedValue("Chord: Shift + W");
-                Key.getKeyFor(3).setMappedValue("Macro: /dancenord");
+                Key.getKeyFor(3).setMappedValue("Macro: /dancenord", CommandChip.forAction("s"));
                 Key.getKeyFor(4).setMappedValue("Space");
-                Key.getKeyFor(5).setMappedValue("Macro: Heal");
-                Key.getKeyFor(6).setMappedValue("Macro: Inventory");
+                Key.getKeyFor(5).setMappedValue("Macro: Heal", CommandChip.forAction("s"));
+                Key.getKeyFor(6).setMappedValue("Macro: Inventory", CommandChip.forAction("s"));
                 imageMap.setSize(1100, 1200);
                 Path referencePath = Path.of(args[0]).resolveSibling("g13-keypad-reference.png");
                 render(imageMap, referencePath);

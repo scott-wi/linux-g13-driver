@@ -28,6 +28,9 @@ protected:
 	virtual void key_up();
 
 public:
+    /** Whether this resolved assignment routes any button events to the virtual joystick. */
+    virtual bool uses_joystick() const { return false; }
+
     /** @brief Default constructor. */
 	G13Action();
 

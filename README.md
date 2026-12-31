@@ -82,6 +82,11 @@ make install-user    # Install the built release for this user
 # OR: sudo make install  # Install it system-wide
 ```
 
+Run `./reinstall.sh` as your desktop user to rebuild, reinstall, and restart the
+driver. The script uses your managed per-user service when present, including
+when both scopes are installed. System-wide and first-time installs prompt for
+sudo. The script checks that the restarted driver stays active for six seconds.
+
 For quick testing of the current checkout on a system-wide managed installation,
 run `./local-make.sh` as your desktop user. It builds the driver and Java GUI,
 installs the local release through `sudo`, refreshes device access, and restarts
@@ -143,9 +148,17 @@ Profiles: Select a row to edit that profile. **New…** and **Import…** are be
 
 Button layouts: Use **Editing layout** to edit M1–M3. Any control can switch layouts, including the physical M buttons, which can also be remapped as ordinary inputs. Physical layout changes update the preview even while another application has focus. Held controls briefly highlight yellow. **Device** reports the driver's last published layout and whether it belongs to the editing profile; it is not a service-health or activation acknowledgement.
 
-Commands: Click a keypad control, select a named command in the right sidebar, and choose **Assign to button**. Reuse commands across buttons and layouts. **New command…**, **Edit command…**, or a double-click opens the larger, resizable command dialog for keyboard/mouse/media inputs, key combinations, recorded macros, multiline text, layout switches, and joystick actions. Macros can run once, while held, toggle on/off, or a fixed number of times, with repeat delays. The sidebar retains screen-color and joystick-mode controls.
+Commands: Drag a command from the right sidebar onto a highlighted keypad button to assign it in the current layout. Dropping replaces that button’s assignment and saves immediately. Press Escape to cancel a drag. You can also click a keypad control, select a command, and choose **Assign to button**. Reuse commands across buttons and layouts. **New command…**, **Edit command…**, or a double-click opens the larger, resizable command dialog for keyboard/mouse/media inputs, key combinations, recorded macros, multiline text, layout switches, and joystick actions. Macros can run once, while held, toggle on/off, or a fixed number of times, with repeat delays. The sidebar retains screen-color and joystick-mode controls.
 
-Saving: Assignments, color, and joystick changes save automatically. Command edits are staged until **Save command**; Cancel discards the draft. Names appear on the preview and update everywhere the command is assigned. Configuration lives in `$XDG_CONFIG_HOME/g13` (normally `~/.config/g13`); named profiles have their own `profiles/<UUID>/` directories.
+In a **Macro** command, choose **Add event…** to insert a key, key combination, media or special key, mouse click, double-click, or wheel movement. Select a step to insert after it, or leave the list unselected to append. For a custom hold, add **Press only**, **Add delay**, then **Release only** for the same key or button. **Save command** checks that every press has a matching release.
+
+Drag a macro step to the insertion line to move it. Use **Shift** or **Ctrl** to select multiple steps, then drag any selected row to move them together in their original order. **Save command** applies the changes and **Cancel** discards them.
+
+Click a delay value to edit it inline, or select the step and press **F2**. **Add delay** inserts a selected 100 ms value ready to type over. Enter a duration from 0 to 60000 ms and press **Enter** or click away to apply it. **Escape** cancels that edit. **Delete** removes selected steps. **Playback** shows the delay between repeats when the macro repeats. Choose **Fixed count** to set the number of plays.
+
+Joystick detection in games: The driver connects **G13 Joystick** only when the active profile’s current layout uses analog axes or an assigned gamepad button. To disconnect it, choose **Mapped keys** and clear or remap any gamepad buttons in that layout. Check the stick press (G25), chords, and macros too. Other layouts and unused commands can keep their joystick settings.
+
+Saving: Assignments, color, and joystick changes save automatically. In **Edit command…**, **Button assignments** lists every button using the command across M1–M3 in the editing profile. Click **Remove** beside a button, then **Save command** to apply the changes. **Cancel** discards the draft, including pending removals. The command stays in the list even after its last assignment is removed. The keypad preview shows command names. Hold **Shift** to see the action chips instead. Labels shrink to 8 pt and clip inside the button. Hover for the full name. Space appears as **␣** and layout switches as **M1**, **M2**, or **M3**. Renaming a command updates every button that uses it. Configuration lives in `$XDG_CONFIG_HOME/g13` (normally `~/.config/g13`); named profiles have their own `profiles/<UUID>/` directories.
 
 Reloading: Command saves also refresh binding files to notify the driver. On first GUI launch, existing profiles migrate automatically, with original bank backups and legacy macro files preserved. Install the matching GUI and driver together; older versions cannot read command references. See [migration and rollback](docs/profile-import.md#configuration-migration-and-rollback). See [the architecture guide](docs/architecture.md).
 

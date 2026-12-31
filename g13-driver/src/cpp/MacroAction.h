@@ -79,6 +79,7 @@ public:
     // --- Public Methods ---
     MacroAction(const std::string& sequence);
     virtual ~MacroAction();
+    bool uses_joystick() const override;
 
     void setRepeats(int r);
     int getRepeats() const;

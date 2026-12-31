@@ -2,13 +2,14 @@
 #define __OUTPUT_H__
 
 #include <mutex>
+#include <linux/input-event-codes.h>
 
 /**
  * @class UInput
  * @brief A static utility class for managing a virtual input device via /dev/uinput.
  *
  * This class encapsulates the creation, destruction, and event sending for a
- * virtual keyboard/joystick. It is designed to be used statically.
+ * virtual keyboard, pointer and optional joystick. It is designed to be used statically.
  * All operations are thread-safe using std::mutex.
  */
 class UInput {
@@ -32,11 +33,22 @@ public:
      */
     static void send_event(int type, int code, int val);
 
+    /** Each handler holds one reference while its active layout needs gamepad output. */
+    static bool acquire_joystick();
+    static void release_joystick();
+
+    static bool joystick_button(int code) {
+        return (code >= BTN_MISC && code <= BTN_9)
+            || (code >= BTN_JOYSTICK && code <= BTN_THUMBR)
+            || (code >= BTN_DPAD_UP && code <= BTN_DPAD_RIGHT)
+            || (code >= BTN_TRIGGER_HAPPY1 && code <= BTN_TRIGGER_HAPPY40);
+    }
+
     /** @brief Flushes any buffered data to the device file. */
     static void flush();
 
     /**
-     * @brief Creates and configures the virtual input device.
+     * @brief Creates the keyboard and pointer. The joystick is acquired on demand.
      * @return true on success, false on failure.
      */
     static bool create_uinput();

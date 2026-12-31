@@ -18,6 +18,7 @@
 #include <gtk/gtk.h>
 #include <libappindicator/app-indicator.h>
 
+#include "ConfigPath.h"
 #include "G13.h"
 #include "Output.h"
 
@@ -89,7 +90,7 @@ void device_management_thread_loop() {
 }
 
 // --- Tray Icon and Main Application Logic ---
-static void show_gui(GtkMenuItem *item, gpointer user_data) {
+static void launch_gui(bool restore) {
     syslog(LOG_INFO, "Attempting to start GUI via global command: g13-gui");
 
     pid_t pid = fork();
@@ -106,11 +107,7 @@ static void show_gui(GtkMenuItem *item, gpointer user_data) {
         if (freopen("/dev/null", "w", stdout) == NULL) {}
         if (freopen("/dev/null", "w", stderr) == NULL) {}
 
-        // --- CHANGE START ---
-        // We now use the wrapper script 'g13-gui' which is in the system PATH (/usr/bin)
-        // This decouples the driver from knowing the JAR location.
-        execlp("g13-gui", "g13-gui", (char *)NULL);
-        // --- CHANGE END ---
+        execlp("g13-gui", "g13-gui", restore ? "--restore" : nullptr, (char *)NULL);
 
         // If we reach here, execlp failed (e.g. g13-gui not in PATH)
         syslog(LOG_ERR, "Failed to execute 'g13-gui'. Is it installed in /usr/bin?");
@@ -120,6 +117,10 @@ static void show_gui(GtkMenuItem *item, gpointer user_data) {
         // PARENT PROCESS
         syslog(LOG_INFO, "GUI process started with PID: %d", pid);
     }
+}
+
+static void show_gui(GtkMenuItem *, gpointer) {
+    launch_gui(false);
 }
 
 static void create_tray_icon() {
@@ -217,6 +218,7 @@ extern "C" int main(int argc, char *argv[]) {
     }
 
     // 6. Start the GTK main loop
+    if (ConfigPath::shouldRestoreGui()) launch_gui(true);
     gtk_main();
 
     return 0;

@@ -51,7 +51,7 @@ the whole macro rather than executing a partial sequence.
 The G13 Pointer advertises both wheel axes, and all EV_REL events route to it.
 Keyboard and joystick routing remain separate. Event dispatch visits only the
 populated descriptor slots; it must never inspect uninitialized slots when an
-event targets a single device. Synchronization frames go to all three devices.
+event targets a single device. Synchronization frames go to the keyboard and pointer, plus the virtual joystick while it is connected.
 
 Reloading bindings stops macros and releases held generated/passthrough buttons.
 Wheel detents already emitted cannot be undone; cancellation prevents later
