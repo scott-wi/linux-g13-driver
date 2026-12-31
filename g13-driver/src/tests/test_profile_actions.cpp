@@ -11,13 +11,30 @@
 #include <algorithm>
 #include <csignal>
 #include <libusb-1.0/libusb.h>
+#include <unistd.h>
 #define private public
 #include "G13.h"
 #undef private
 volatile sig_atomic_t daemon_keep_running = 1;
-// No device is opened; control transfers are captured as no-ops.
+// Capture LCD and backlight reports without opening a device.
+static std::vector<ScreenColor> backlight;
+static std::vector<std::vector<unsigned char>> lcd_frames;
+extern "C" int libusb_interrupt_transfer(libusb_device_handle*, unsigned char endpoint, unsigned char* data,
+                                         int length, int* transferred, unsigned int) {
+    assert(endpoint == G13_LCD_ENDPOINT && length == 992 && data[0] == 3);
+    lcd_frames.emplace_back(data + 32, data + length);
+    *transferred = length;
+    return 0;
+}
 extern "C" int libusb_open(libusb_device*, libusb_device_handle**) { return LIBUSB_ERROR_NO_DEVICE; }
-extern "C" int libusb_control_transfer(libusb_device_handle*, uint8_t, uint8_t, uint16_t, uint16_t, unsigned char*, uint16_t, unsigned int) { return 0; }
+extern "C" int libusb_control_transfer(libusb_device_handle*, uint8_t, uint8_t, uint16_t report, uint16_t,
+                                       unsigned char* data, uint16_t length, unsigned int) {
+    if (report == 0x307) {
+        assert(length == 5 && data[0] == 5);
+        backlight.push_back({data[1], data[2], data[3]});
+    }
+    return length;
+}
 
 
 std::mutex eventsMutex;
@@ -65,6 +82,20 @@ int main(int argc, char** argv) {
     assert(argc == 2);
     setenv("XDG_CONFIG_HOME", argv[1], 1);
     setenv("XDG_RUNTIME_DIR", argv[1], 1);
+    auto check_lcd_frame = [&] {
+        // Verify the GUI gets exactly the bitmap from the last USB payload.
+        std::ifstream state(std::string(argv[1]) + "/g13-state.properties");
+        std::string line;
+        while (std::getline(state, line)) {
+            if (line.rfind("lcd-frame=", 0) != 0) continue;
+            const auto& frame = lcd_frames.back();
+            assert(line.size() == 10 + frame.size() * 2);
+            for (size_t i = 0; i < frame.size(); ++i)
+                assert(std::stoi(line.substr(10 + 2 * i, 2), nullptr, 16) == frame[i]);
+            return;
+        }
+        assert(false && "missing LCD feedback");
+    };
     std::string root = std::string(argv[1]) + "/g13";
     std::string proc = std::string(argv[1]) + "/proc";
     setenv("G13_PROC_ROOT", proc.c_str(), 1);
@@ -151,6 +182,57 @@ int main(int argc, char** argv) {
     std::filesystem::remove(root + "/persistent-profile");
     std::filesystem::remove_all(proc + "/123");
     assert(ConfigPath::getActiveProfileDir() == root); // configured default fallback
+    {
+        // Match the locale's hour cycle and day order, omitting seconds and AM/PM.
+        tm local{};
+        local.tm_year = 126;
+        local.tm_mon = 11;
+        local.tm_mday = 30;
+        local.tm_wday = 3;
+        local.tm_hour = 21;
+        local.tm_min = 5;
+        assert(G13::clock_line(local, "%m/%d/%y", "%H:%M:%S") == "21:05 Wed 12/30 2026");
+        assert(G13::clock_line(local, "%d.%m.%Y", "%T") == "21:05 Wed 30/12 2026");
+        assert(G13::clock_line(local, "%Y-%m-%d", "%r") == "09:05 Wed 12/30 2026");
+        local.tm_hour = 0;
+        assert(G13::clock_line(local, "%d/%m/%Y", "%I:%M:%S %p") == "12:05 Wed 30/12 2026");
+        assert(G13::clock_line(local, "%d/%m/%Y", "%H:%M") == "00:05 Wed 30/12 2026");
+
+        G13 device(nullptr);
+        device.loadBindings();
+        device.loaded = 1;
+        time_t minute = 1798675200;
+        device.draw_idle_lcd(minute);
+        assert(device.idle_profile == "Default");
+        auto frames = lcd_frames.size();
+        auto first = lcd_frames.back();
+        device.draw_idle_lcd(minute + 1);
+        device.update_display(std::chrono::steady_clock::now());
+        check_lcd_frame();
+        assert(lcd_frames.size() == frames);
+        device.draw_idle_lcd(minute + 60);
+        device.update_display(std::chrono::steady_clock::now());
+        check_lcd_frame();
+        assert(lcd_frames.size() == frames + 1 && lcd_frames.back() != first);
+        assert(std::equal(first.begin(), first.begin() + 2 * 160, lcd_frames.back().begin()));
+        std::ofstream(root + "/persistent-profile") << id << '\n';
+        device.loadBindings();
+        assert(device.idle_profile == "Test");
+        std::ofstream(dir + "/profile.properties") << "name=Area\\: One\n";
+        device.draw_idle_lcd(minute);
+        assert(device.idle_profile == "Area: One");
+        std::ofstream(dir + "/profile.properties") << "name=12345678901234567890 extra\n";
+        device.draw_idle_lcd(minute);
+        assert(device.idle_profile == "12345678901234567890");
+        auto clipped = lcd_frames.back();
+        device.update_display(std::chrono::steady_clock::now());
+        check_lcd_frame();
+        std::ofstream(dir + "/profile.properties") << "name=12345678901234567890\n";
+        device.draw_idle_lcd(minute);
+        assert(lcd_frames.back() == clipped);
+        std::ofstream(dir + "/profile.properties") << "name=Test\napplication.0=example-game\n";
+        device.loaded = 0;
+    }
     std::ofstream(root + "/persistent-profile") << id << '\n';
     {
         G13 device(nullptr);
@@ -287,6 +369,150 @@ int main(int argc, char** argv) {
         device.check_for_config_update();
         assert(device.profile_directory == dir && contains(97, 0) && contains(17, 0));
         std::ofstream(root + "/persistent-profile") << "default\n";
+    }
+    {
+        using namespace std::chrono_literals;
+        std::ofstream(root + "/commands/red.properties")
+            << "name=Auto\\: Fire\naction=s\nsequence=d.60000\nrepeatmode=toggle\ncolor=255,0,0\n";
+        std::ofstream(root + "/commands/green.properties")
+            << "name=Heal\naction=s\nsequence=d.60000\nrepeatmode=pressed\ncolor=0,255,0\n";
+        std::ofstream(root + "/commands/invalid.properties")
+            << "name=Walk\naction=s\nsequence=d.60000\nrepeatmode=toggle\ncolor=0,999,0\n";
+        std::ofstream(root + "/bindings-0.properties")
+            << "format=3\ncolor=1,2,3\nG0=q,red\nG1=q,green\nG2=q,invalid\nG3=q,red\n";
+        G13 device(nullptr);
+        backlight.clear();
+        device.loadBindings();
+        auto check_screen = [&](const std::string& rgb) {
+            std::ifstream state(std::string(argv[1]) + "/g13-state.properties");
+            std::string line;
+            while (std::getline(state, line)) if (line == "screen-color=" + rgb) return;
+            assert(false && "driver state did not follow the USB backlight");
+        };
+        check_screen("1,2,3");
+        device.loaded = 1; // Only the mocked USB endpoints above can receive these frames.
+        device.draw_idle_lcd();
+        auto idle = lcd_frames.back();
+        auto now = std::chrono::steady_clock::now();
+        auto tap = [&](int key) { device.actions[key]->set(1); device.actions[key]->set(0); };
+        tap(2);
+        device.update_display(now);
+        assert((device.lcd_names == std::vector<std::string>{"Walk"}));
+        assert(lcd_frames.back() != idle);
+        check_lcd_frame(); // An uncolored macro needs no backlight or key report to update the GUI.
+        assert(backlight.size() == 1);
+        tap(0);
+        device.update_display(now);
+        assert((device.lcd_names == std::vector<std::string>{"Auto: Fire", "Walk"}));
+        auto two_names = lcd_frames.back();
+        auto writes = lcd_frames.size();
+        device.update_display(now + 499ms);
+        assert(backlight.size() == 2);
+        check_screen("255,0,0");
+        device.update_display(now + 500ms);
+        assert(backlight.size() == 3);
+        check_screen("1,2,3");
+        device.update_display(now + 1s);
+        assert(lcd_frames.size() == writes && lcd_frames.back() == two_names);
+        check_lcd_frame();
+        ScreenColor base{1,2,3}, red{255,0,0}, green{0,255,0};
+        assert((backlight == std::vector<ScreenColor>{base, red, base, red}));
+
+        device.actions[1]->set(1);
+        tap(3); // A second assignment of red shares its time slot.
+        device.update_display(now + 1500ms);
+        assert((device.lcd_names == std::vector<std::string>{"Auto: Fire", "Heal", "Walk"}));
+        device.update_display(now + 2s);
+        device.update_display(now + 2500ms);
+        device.update_display(now + 3s);
+        check_screen("0,255,0");
+        assert((backlight == std::vector<ScreenColor>{base, red, base, red, green, base, red, green}));
+        device.actions[1]->set(0);
+        device.update_display(now + 3100ms);
+        assert(lcd_frames.back() == two_names);
+        assert(backlight.back() == red);
+        tap(0);
+        tap(3);
+        device.update_display(now + 3200ms);
+        assert((device.lcd_names == std::vector<std::string>{"Walk"}));
+        assert(backlight.back() == base);
+        check_screen("1,2,3");
+        tap(0);
+        device.update_display(now + 3300ms);
+        assert(backlight.back() == red);
+        std::ofstream(root + "/commands/once.properties") << "action=s\nsequence=d.100\ncolor=0,0,255\n";
+        std::ofstream(root + "/bindings-0.properties") << "format=3\ncolor=4,5,6\nG0=q,once\n";
+        device.loadBindings();
+        device.update_display(now + 10s);
+        assert(device.lcd_names.empty() && !device.idle_clock.empty() && lcd_frames.back() != two_names);
+        assert((backlight.back() == ScreenColor{4,5,6}));
+        tap(0);
+        device.update_display(now + 10s);
+        assert((backlight.back() == ScreenColor{0,0,255}));
+        for (int i = 0; i < 500 && device.actions[0]->running_macro(); ++i) std::this_thread::sleep_for(1ms);
+        device.update_display(now + 10100ms);
+        assert(device.lcd_names.empty() && !device.idle_clock.empty() && lcd_frames.back() != two_names);
+        device.loaded = 0;
+        assert((backlight.back() == ScreenColor{4,5,6}));
+    }
+    {
+        using namespace std::chrono_literals;
+        // Five macros without colors, including an old inline assignment.
+        std::ofstream(root + "/macro-8.properties") << "name=Five\nsequence=d.60000\n";
+        std::ofstream(root + "/bindings-0.properties")
+            << "format=3\nG0=q,a\nG1=q,b\nG2=q,c\nG3=q,d\nG4=m,8,-1\n";
+        for (auto name : {"a", "b", "c", "d"}) {
+            std::ofstream(root + "/commands/" + name + ".properties")
+                << "name=" << name << "\naction=s\nsequence=d.60000\nrepeatmode=toggle\n";
+        }
+        G13 device(nullptr);
+        device.loadBindings();
+        device.loaded = 1;
+        auto now = std::chrono::steady_clock::now();
+        auto tap = [&](int key) { device.actions[key]->set(1); device.actions[key]->set(0); };
+        for (int key = 0; key < 4; ++key) tap(key);
+        device.update_display(now);
+        assert((device.lcd_names == std::vector<std::string>{"a", "b", "c", "d"}));
+        auto first = lcd_frames.back();
+        auto pixel = [](const auto& frame, int x, int y) { return frame[x + (y / 8) * 160] & (1 << (y % 8)); };
+        for (int row = 0; row < 4; ++row) {
+            bool ink = false;
+            for (int y = 0; y < 9; ++y)
+                for (int x = 0; x < 7; ++x) if (pixel(first, x, 11 * row + y)) ink = true;
+            assert(ink);
+        }
+        device.update_display(now + 3s);
+        assert(lcd_frames.back() == first);
+        tap(4);
+        device.update_display(now + 4s);
+        assert(device.lcd_names.back() == "Five" && lcd_frames.back() == first);
+        device.update_display(now + 5999ms);
+        assert(lcd_frames.back() == first);
+        device.update_display(now + 6s);
+        assert(lcd_frames.back() != first && device.lcd_page == 4);
+        check_lcd_frame();
+        device.update_display(now + 8s);
+        assert(lcd_frames.back() == first);
+        check_lcd_frame();
+
+        int pipe_fds[2];
+        assert(pipe(pipe_fds) == 0);
+        device.fifo_fd = pipe_fds[0];
+        assert(write(pipe_fds[1], "New stats\n", 10) == 10);
+        device.check_fifo();
+        assert(lcd_frames.back() == first);
+        for (int key = 0; key < 5; ++key) tap(key);
+        device.update_display(now + 8100ms);
+        auto restored = lcd_frames.back();
+        check_lcd_frame();
+        device.clear_lcd_buffer();
+        device.write_text(2, 0, "New stats");
+        assert(std::equal(restored.begin(), restored.end(), device.lcd_buffer));
+        assert(write(pipe_fds[1], "\n", 1) == 1);
+        device.check_fifo();
+        assert(!device.idle_clock.empty() && lcd_frames.back() != restored);
+        close(pipe_fds[1]);
+        device.loaded = 0;
     }
     // Imported format-3 bank commands follow the physical M-key transition even
     // with a chord held and a macro waiting in a long delay.

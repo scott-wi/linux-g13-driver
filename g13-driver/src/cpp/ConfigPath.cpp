@@ -172,6 +172,11 @@ std::set<std::string> running_applications() {
 }
 }
 
+std::string ConfigPath::getProfileName(const std::string& directory) {
+    auto profile = read_profile("Default", directory);
+    return profile.name.empty() ? "Default" : profile.name;
+}
+
 std::string ConfigPath::getSelectedProfileId() {
     std::string root = getConfigDir();
     std::string persistent = read_marker(root, "persistent-profile");

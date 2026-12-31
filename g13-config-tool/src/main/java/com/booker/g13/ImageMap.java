@@ -8,6 +8,8 @@ import java.awt.geom.AffineTransform;
 import java.awt.geom.NoninvertibleTransformException;
 import java.awt.geom.Point2D;
 import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
+import java.util.HexFormat;
 import java.beans.PropertyChangeListener;
 import java.util.ArrayList;
 import java.util.List;
@@ -31,6 +33,35 @@ public class ImageMap extends JComponent {
     private Key mouseover;
     private Point dropBadge;
     private boolean focusKeys;
+    // The LCD in the 491 x 710 keypad image, before scaling or theatre cropping.
+    private static final Rectangle LCD = new Rectangle(157, 30, 174, 51);
+    private Color screenColor = Color.WHITE;
+
+    private String lcdFrame = "";
+    private BufferedImage lcdPixels;
+
+    void setScreen(Color color, String frame) {
+        if (screenColor.equals(color) && lcdFrame.equals(frame)) return;
+        screenColor = color;
+        lcdFrame = frame;
+        lcdPixels = frame.isEmpty() ? null : decodeLcd(frame, color);
+        repaint();
+    }
+
+    private static BufferedImage decodeLcd(String frame, Color backlight) {
+        // G13 USB reports store vertical strips of eight pixels, low bit at the top.
+        byte[] bytes = HexFormat.of().parseHex(frame);
+        BufferedImage pixels = new BufferedImage(160, 43, BufferedImage.TYPE_INT_ARGB);
+        int brightness = 299 * backlight.getRed() + 587 * backlight.getGreen() + 114 * backlight.getBlue();
+        int ink = brightness < 128000 ? Color.WHITE.getRGB() : Color.BLACK.getRGB();
+        for (int y = 0; y < pixels.getHeight(); y++) {
+            for (int x = 0; x < pixels.getWidth(); x++) {
+                if ((bytes[160 * (y / 8) + x] & (1 << (y % 8))) != 0) pixels.setRGB(x, y, ink);
+            }
+        }
+        return pixels;
+    }
+
     private static final Color HARDWARE_FILL = new Color(255, 211, 65, 80);
     private Set<Integer> hardwareHighlights = Set.of();
     private Map<Integer, Long> lastPressEvents;
@@ -159,10 +190,9 @@ public class ImageMap extends JComponent {
 
     private Rectangle viewBounds() {
         if (!focusKeys) return new Rectangle(0, 0, G13_KEYPAD.getIconWidth(), G13_KEYPAD.getIconHeight());
-        Rectangle keys = null;
+        Rectangle keys = new Rectangle(LCD);
         for (Key key : Key.getAllMasks()) {
-            if (keys == null) keys = key.getShape().getBounds();
-            else keys.add(key.getShape().getBounds());
+            keys.add(key.getShape().getBounds());
         }
         keys.grow(12, 12);
         // Focus vertically on the controls, but keep the complete chassis width.
@@ -223,6 +253,7 @@ public class ImageMap extends JComponent {
             g.transform(imageTransform);
             g.clip(viewBounds());
             g.drawImage(G13_KEYPAD.getImage(), 0, 0, this);
+            paintScreen(g);
             g.setStroke(new BasicStroke((float) Math.max(0.8, 1.25 / Math.max(scale, 0.01))));
             if (selected != null) {
                 g.setColor(UiTheme.selectedFill());
@@ -249,6 +280,15 @@ public class ImageMap extends JComponent {
         } finally {
             g.dispose();
         }
+    }
+
+    private void paintScreen(Graphics2D g) {
+        int x = LCD.x, y = LCD.y, w = LCD.width, h = LCD.height;
+        // Keep the middle at the reported RGB value, with a little reflection at the edges.
+        g.setPaint(new LinearGradientPaint(x, y, x, y + h, new float[]{0, .35f, .65f, 1},
+                new Color[]{screenColor.brighter(), screenColor, screenColor, screenColor.darker()}));
+        g.fillRoundRect(x, y, w, h, 7, 7);
+        if (lcdPixels != null) g.drawImage(lcdPixels, x + 7, y + 4, 160, 43, null);
     }
 
     // Draw next to the pointer in component pixels so the badge stays legible at any zoom.

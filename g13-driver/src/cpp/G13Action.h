@@ -1,6 +1,17 @@
 #ifndef __G13_ACTION_H__
 #define __G13_ACTION_H__
 
+#include <array>
+#include <optional>
+#include <string>
+
+using ScreenColor = std::array<int, 3>;
+
+struct MacroDisplay {
+    std::string name;
+    std::optional<ScreenColor> color;
+};
+
 /**
  * @class G13Action
  * @brief Abstract base class for all actions that can be assigned to a G13 key.
@@ -28,6 +39,8 @@ protected:
 	virtual void key_up();
 
 public:
+    virtual const MacroDisplay* running_macro() const { return nullptr; }
+
     /** Whether this resolved assignment routes any button events to the virtual joystick. */
     virtual bool uses_joystick() const { return false; }
 

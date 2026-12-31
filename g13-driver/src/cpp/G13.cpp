@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <libusb-1.0/libusb.h>
 #include <iomanip>
+#include <langinfo.h>
 #include <linux/uinput.h>
 #include <fcntl.h>
 #include <algorithm>
@@ -76,7 +77,7 @@ G13::G13(libusb_device *device) {
         (LIBUSB_REQUEST_TYPE_CLASS | LIBUSB_RECIPIENT_INTERFACE), 0x09, 0x0300, 0x0000,
         lcd_init_payload, sizeof(lcd_init_payload), 1000);
 
-    setColor(128, 128, 128);
+    display_color(layout_color);
     clear_lcd_buffer();
     this->loaded = 1;
 
@@ -87,6 +88,8 @@ G13::~G13() {
     // Release passthrough buttons and stop/join macros before losing the handler.
     for (auto& action : actions) if (action) action->set(0);
     actions.clear();
+    if (loaded && !lcd_names.empty()) draw_idle_lcd();
+    if (loaded && displayed_color != layout_color) display_color(layout_color);
     update_joystick(false);
     cleanup_fifo(); 
     if (!this->loaded) return;
@@ -96,13 +99,13 @@ G13::~G13() {
 
 void G13::start() {
     if (!this->loaded) return;
-    draw_test_pattern();
     loadBindings();
     keepGoing = 1;
 
     while (keepGoing && daemon_keep_running) {
         check_for_config_update();
         check_fifo();
+        update_display(std::chrono::steady_clock::now());
 
         if (read() == -4) {
             break; 
@@ -130,6 +133,7 @@ void G13::check_for_config_update() {
             loadBindings();
             return;
         }
+        if (lcd_names.empty() && !fifo_text) draw_idle_lcd(now);
         publish_state(); // Heartbeat also confirms an idle device is still serviced.
     }
     std::string filename = profile_directory + "/bindings-" + std::to_string(bindings) + ".properties";
@@ -151,6 +155,8 @@ void G13::publish_state() {
     state << "profile=" << active_profile_id << '\n'
           << "layout=" << bindings << '\n'
           << "layout-event=" << layout_event << '\n'
+          << "lcd-frame=" << lcd_frame << '\n'
+          << "screen-color=" << displayed_color[0] << ',' << displayed_color[1] << ',' << displayed_color[2] << '\n'
           << "bindings-loaded=" << (bindings_loaded ? "true" : "false") << '\n'
           << "updated-at=" << std::chrono::duration_cast<std::chrono::milliseconds>(
               std::chrono::system_clock::now().time_since_epoch()).count() << '\n';
@@ -170,7 +176,10 @@ void G13::publish_state() {
     state.close();
     chmod(temporary.c_str(), 0600);
     if (rename(temporary.c_str(), path.c_str()) != 0) unlink(temporary.c_str());
-    else input_state_dirty = false;
+    else {
+        input_state_dirty = false;
+        lcd_dirty = false;
+    }
 }
 
 std::unique_ptr<Macro> G13::loadMacro(int num) {
@@ -202,6 +211,40 @@ std::unique_ptr<Macro> G13::loadMacro(int num) {
     return macro;
 }
 
+// Properties.store escapes punctuation and non-ASCII characters. The LCD
+// font only has printable ASCII glyphs.
+static std::string lcd_text(const std::string& value) {
+    std::string name;
+    for (size_t i = 0; i < value.size(); ++i) {
+        unsigned char c = value[i];
+        if (c == '\\' && i + 1 < value.size()) {
+            c = value[++i];
+            if (c == 'u' && i + 4 < value.size()) {
+                i += 4;
+                c = '?';
+            } else if (c == 'n' || c == 'r' || c == 't' || c == 'f') {
+                c = ' ';
+            }
+        } else if ((c & 0xc0) == 0x80) continue; // UTF-8 continuation byte
+        name += c >= 32 && c <= 126 ? c : '?';
+    }
+    return name;
+}
+
+static std::string lcd_name(const std::string& value, int key) {
+    return value.empty() ? "Macro " + std::to_string(key + 1) : lcd_text(value);
+}
+
+static std::optional<ScreenColor> parse_color(const std::string& value) {
+    std::istringstream input(value);
+    int r, g, b;
+    char first, second;
+    if (!(input >> r >> first >> g >> second >> b) || first != ',' || second != ',' ||
+        !(input >> std::ws).eof() || r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255)
+        return std::nullopt;
+    return ScreenColor{r, g, b};
+}
+
 void G13::parse_bindings_from_stream(std::istream& stream) {
     std::ostringstream raw;
     raw << stream.rdbuf();
@@ -231,14 +274,7 @@ void G13::parse_bindings_from_stream(std::istream& stream) {
         std::string value = trim_string(trimmed_line.substr(eq_pos + 1));
 
         if (key == "color") {
-            std::stringstream ss(value);
-            std::string segment;
-            int r, g, b;
-            if (std::getline(ss, segment, ',') && (r = std::stoi(segment)) >= 0 &&
-                std::getline(ss, segment, ',') && (g = std::stoi(segment)) >= 0 &&
-                std::getline(ss, segment, ',') && (b = std::stoi(segment)) >= 0) {
-                if (r <= 255 && g <= 255 && b <= 255) setColor(r, g, b);
-            }
+            if (auto color = parse_color(value)) layout_color = *color;
         }
         else if (key == "stick") {
             stick_mode = value == "absolute" ? STICK_ABSOLUTE : STICK_KEYS;
@@ -261,7 +297,8 @@ void G13::parse_bindings_from_stream(std::istream& stream) {
                     value = fields["action"];
                     if (gKey < 0 || gKey >= G13_NUM_KEYS) continue;
                     if (value == "s") {
-                        auto action = std::make_unique<MacroAction>(fields["sequence"]);
+                        auto action = std::make_unique<MacroAction>(fields["sequence"],
+                                MacroDisplay{lcd_name(fields["name"], gKey), parse_color(fields["color"])});
                         std::string mode = fields["repeatmode"];
                         int repeat = mode == "toggle" ? -1 : mode == "pressed" ? 1 : mode == "count" ? std::stoi(fields["repeatcount"]) : 0;
                         if (mode == "count" && (repeat < 2 || repeat > 100000)) continue;
@@ -321,7 +358,8 @@ void G13::parse_bindings_from_stream(std::istream& stream) {
                     if (macroId >= 0 && macroId < G13_MAX_MACROS) {
                         auto macro = loadMacro(macroId);
                         if (macro && gKey >= 0 && gKey < G13_NUM_KEYS) {
-                            actions[gKey] = std::make_unique<MacroAction>(macro->getSequence());
+                            actions[gKey] = std::make_unique<MacroAction>(macro->getSequence(),
+                                    MacroDisplay{lcd_name(macro->getName(), gKey), std::nullopt});
                             static_cast<MacroAction*>(actions[gKey].get())->setRepeats(repeats);
                         }
                     }
@@ -422,13 +460,56 @@ G20=p,k.50
     }
     // Resolve the entire active bank before changing the device, including legacy
     // analog directions and buttons referenced indirectly through commands.
+    next_color_change = {};
+    display_color(layout_color);
     update_joystick(bindings_loaded && needs_joystick());
+    if (loaded && lcd_names.empty() && !fifo_text) draw_idle_lcd();
     publish_state();
 }
 
-void G13::setColor(int red, int green, int blue) {
+void G13::update_display(std::chrono::steady_clock::time_point now) {
+    // Sample each worker once so the text and backlight see the same active set.
+    color_cycle.clear();
+    std::vector<std::string> names;
+    for (const auto& action : actions) {
+        const auto* macro = action->running_macro();
+        if (!macro) continue;
+        if (std::find(names.begin(), names.end(), macro->name) == names.end())
+            names.push_back(macro->name);
+        auto color = macro->color;
+        if (!color || *color == layout_color) continue;
+        if (std::find(color_cycle.begin(), color_cycle.end(), *color) == color_cycle.end())
+            color_cycle.push_back(*color);
+    }
+    update_macro_lcd(std::move(names), now);
+    const auto previous = displayed_color;
+    update_backlight(now);
+    // Uncolored macros and page changes can update the LCD between input reports.
+    if (lcd_dirty || displayed_color != previous) publish_state();
+}
+
+void G13::update_backlight(std::chrono::steady_clock::time_point now) {
+    if (color_cycle.empty()) {
+        next_color_change = {};
+        if (displayed_color == layout_color) return;
+        display_color(layout_color);
+    } else {
+        color_cycle.push_back(layout_color);
+        auto current = std::find(color_cycle.begin(), color_cycle.end(), displayed_color);
+        if (current != color_cycle.end()) {
+            if (now < next_color_change) return;
+            ++current;
+        }
+        display_color(current == color_cycle.end() ? color_cycle.front() : *current);
+        next_color_change = now + std::chrono::milliseconds(500);
+    }
+}
+
+void G13::display_color(ScreenColor color) {
+    auto [red, green, blue] = color;
     unsigned char usb_data[] = { 5, (unsigned char)red, (unsigned char)green, (unsigned char)blue, 0 };
     libusb_control_transfer(handle, LIBUSB_REQUEST_TYPE_CLASS | LIBUSB_RECIPIENT_INTERFACE, 9, 0x307, 0, usb_data, 5, 1000);
+    displayed_color = color;
 }
 
 int G13::read() {
@@ -636,19 +717,19 @@ void G13::write_lcd() {
         1000 
     );
 
-    if (error) {
-        syslog(LOG_ERR, "LCD Write Error: %s", libusb_error_name(error));
+    if (error || actual_length != sizeof(transfer_buffer)) {
+        syslog(LOG_ERR, "LCD Write Error: %s", error ? libusb_error_name(error) : "short write");
+        return;
     }
-}
 
-void G13::draw_test_pattern() {
-    clear_lcd_buffer();
-    for(int x=0; x<160; x++) { set_pixel(x, 0, true); set_pixel(x, 42, true); }
-    for(int y=0; y<43; y++) { set_pixel(0, y, true); set_pixel(159, y, true); }
-    write_text(10, 5,  "   LINUX G13 PROJECT");
-    write_text(10, 15, "  POWER of OPENSOURCE");
-    write_lcd();
-    syslog(LOG_INFO, "LCD Test Pattern sent.");
+    // Share the exact USB bitmap. Encode once per frame, not on every input event.
+    constexpr char hex[] = "0123456789abcdef";
+    lcd_frame.clear();
+    for (unsigned char byte : lcd_buffer) {
+        lcd_frame += hex[byte >> 4];
+        lcd_frame += hex[byte & 15];
+    }
+    lcd_dirty = true;
 }
 
 void G13::write_char(int x, int y, char c) {
@@ -704,6 +785,49 @@ void G13::cleanup_fifo() {
     unlink(fifo_path.c_str());
 }
 
+void G13::write_lcd_line(int y, const std::string& name, bool large) {
+    // Each 8-pixel cell fits a 7 x 9 macro glyph or a 7 x 14 idle glyph.
+    constexpr int columns[] = {0, 0, 1, 2, 3, 4, 4};
+    constexpr int rows[] = {0, 1, 2, 2, 3, 4, 4, 5, 6};
+    const std::string line = name.size() <= 20 ? name : name.substr(0, 17) + "...";
+    int x = large ? (160 - static_cast<int>(line.size()) * 8) / 2 : 0;
+    for (char c : line) {
+        int glyph = (c - 32) * 5;
+        for (int col = 0; col < 7; ++col) {
+            uint8_t bits = font_5x7[glyph + columns[col]];
+            for (int row = 0; row < (large ? 14 : 9); ++row) {
+                int source = large ? row / 2 : rows[row];
+                if (bits & (1 << source)) set_pixel(x + col, y + row, true);
+            }
+        }
+        x += 8;
+    }
+}
+
+void G13::update_macro_lcd(std::vector<std::string> names, std::chrono::steady_clock::time_point now) {
+    constexpr size_t rows = 4; // 4 x 9 pixels plus three 2-pixel gaps = 42 visible lines.
+    if (names != lcd_names) {
+        lcd_names = std::move(names);
+        lcd_page = 0;
+        if (lcd_names.empty()) {
+            draw_idle_lcd();
+            return;
+        }
+        idle_clock.clear(); // Restore the idle frame even when playback ends in the same minute.
+    } else {
+        if (lcd_names.size() <= rows || now < next_lcd_page) return;
+        lcd_page += rows;
+        if (lcd_page >= lcd_names.size()) lcd_page = 0;
+    }
+    next_lcd_page = now + std::chrono::seconds(2);
+
+    clear_lcd_buffer();
+    const size_t end = std::min(lcd_page + rows, lcd_names.size());
+    for (size_t i = lcd_page; i < end; ++i)
+        write_lcd_line(static_cast<int>(i - lcd_page) * 11, lcd_names[i], false);
+    write_lcd();
+}
+
 void G13::check_fifo() {
     if (fifo_fd < 0) return;
 
@@ -717,19 +841,46 @@ void G13::check_fifo() {
             input.pop_back();
         }
 
-        clear_lcd_buffer();
-        
-        std::stringstream ss(input);
-        std::string line;
-        int y = 0;
-        int line_height = 8; 
-
-        while (std::getline(ss, line)) {
-            if (y + 7 > 48) break; 
-            write_text(2, y, line); 
-            y += line_height;
-        }
-
-        write_lcd();
+        if (input.empty()) fifo_text.reset();
+        else fifo_text = std::move(input);
+        if (lcd_names.empty()) draw_idle_lcd();
     }
+}
+
+std::string G13::clock_line(const tm& local, const std::string& date_format, const std::string& time_format) {
+    const auto day = std::min(date_format.find("%d"), date_format.find("%e"));
+    bool day_first = day < date_format.find("%m");
+    const bool twelve_hour = time_format.find("%r") != std::string::npos
+            || time_format.find("%I") != std::string::npos || time_format.find("%l") != std::string::npos
+            || time_format.find("%OI") != std::string::npos;
+    // Three ASCII weekday letters keep the whole line within 20 cells.
+    std::ostringstream line;
+    line.imbue(std::locale::classic());
+    line << std::put_time(&local, twelve_hour ? "%I:%M" : "%H:%M")
+         << std::put_time(&local, day_first ? " %a %d/%m %Y" : " %a %m/%d %Y");
+    return line.str();
+}
+
+void G13::draw_idle_lcd(time_t now) {
+    if (!fifo_text) {
+        tm local{};
+        if (!localtime_r(&now, &local)) return;
+        auto clock = clock_line(local, nl_langinfo(D_FMT), nl_langinfo(T_FMT));
+        auto profile = lcd_text(ConfigPath::getProfileName(profile_directory)).substr(0, 20);
+        if (clock == idle_clock && profile == idle_profile) return;
+        idle_clock = clock;
+        idle_profile = profile;
+        clear_lcd_buffer();
+        write_lcd_line(3, profile, true);
+        write_lcd_line(25, clock, true);
+        write_lcd();
+        return;
+    }
+    idle_clock.clear();
+    clear_lcd_buffer();
+    std::istringstream lines(*fifo_text);
+    std::string line;
+    for (int y = 0; y + 7 <= 48 && std::getline(lines, line); y += 8)
+        write_text(2, y, line);
+    write_lcd();
 }

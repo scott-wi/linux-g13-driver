@@ -1,6 +1,7 @@
 package com.booker.g13;
 
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.io.IOException;
@@ -287,6 +288,7 @@ public class G13 extends JPanel {
         activeLayout.setText("Device: unavailable or stale");
         activeLayout.setToolTipText("No fresh device heartbeat. Run the matching driver version to confirm activation.");
         lastDriverState = null;
+        updateScreen();
         g13Label.clearHardwareState();
         profileSidebar.setActiveProfile(null);
     }
@@ -301,6 +303,7 @@ public class G13 extends JPanel {
                 || !snapshot.profileId().equals(lastDriverState.profileId())
                 || snapshot.bindingsLoaded() != lastDriverState.bindingsLoaded();
         lastDriverState = snapshot;
+        updateScreen();
         if (layoutChanged && layoutSelector.getSelectedIndex() != snapshot.layout()) {
             Key selected = g13Label.selectedKey();
             mapBindings(snapshot.layout());
@@ -409,9 +412,16 @@ public class G13 extends JPanel {
         refreshBindingLabels();
     }
 
+    private void updateScreen() {
+        Color live = lastDriverState == null ? null : lastDriverState.screenColor();
+        g13Label.setScreen(live == null ? keybindPanel.layoutColor() : live,
+                lastDriverState == null ? "" : lastDriverState.lcdFrame());
+    }
+
     private void refreshBindingLabels() {
         int bindingNum = layoutSelector.getSelectedIndex();
         if (bindingNum < 0 || bindingNum > 2) return;
+        updateScreen();
 		// Iterate through all possible G-keys to update their display text.
 		for (int i = 0; i < 40; i++) {
 			final Key k = Key.getKeyFor(i);

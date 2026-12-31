@@ -77,9 +77,12 @@ public:
     };
 
     // --- Public Methods ---
-    MacroAction(const std::string& sequence);
+    MacroAction(const std::string& sequence, MacroDisplay display = {});
     virtual ~MacroAction();
     bool uses_joystick() const override;
+    const MacroDisplay* running_macro() const override {
+        return _is_macro_running && !_should_stop ? &_display : nullptr;
+    }
 
     void setRepeats(int r);
     int getRepeats() const;
@@ -99,6 +102,7 @@ private:
     
     int _repeats;
     int _repeat_delay = 0;
+    const MacroDisplay _display;
     
     // Threading control
     std::atomic<bool> _is_macro_running;
